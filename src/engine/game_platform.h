@@ -196,6 +196,8 @@ public:
     void SetObjectDensity(const std::string& n, float density) override;
     void SetObjectFriction(const std::string& n, float f) override;
     void ResizeObjectCircle(const std::string& n, float r) override;
+    void ResizeObjectBox(const std::string& n, float w, float h) override;
+    void ResizeObjectPolygon(const std::string& n, const std::vector<float>& xy) override;
     void SetObjectRestitution(const std::string& n, float r) override;
     void AddParticlesMode(const std::string& type, float amount, float x, float y, float w, float h, float angle, int mode) override;
     void DrawParticlesFiltered(int filter) override;
@@ -348,6 +350,7 @@ public:
     bool menuDrawnAhead_ = false, drawingAhead_ = false;   // drawMenuParticlesInAdvance this frame
     bool menuParticlesByScript_ = false;      // 2.0.0 draws the level's particles itself, in two layers (drawLevelParticlesNative)
     void SetScalePivot(bool on, float x, float y) override { state_.hasScalePivot = on; state_.spX = x; state_.spY = y; }
+    void SetAngle(float a) override { state_.angle = a; }
     void SetAlpha(float a) override { state_.alpha = a < 0 ? 0 : (a > 1 ? 1 : a); }
     void SetTint(float r, float g, float b) override { state_.tintR = r < 0 ? 0 : r; state_.tintG = g < 0 ? 0 : g; state_.tintB = b < 0 ? 0 : b; }
     void GetTint(float& r, float& g, float& b) override { r = state_.tintR; g = state_.tintG; b = state_.tintB; }
@@ -408,6 +411,8 @@ public:
     std::string floatingScoreFont = "FONT_SCORE";   // 3.9: config.lua floatingScoreFont, the font that replaces FONT_INGAME_SCORE for the floating scores ("FONT_INGAME_SCORE" keeps the brown one)
     std::vector<std::string> extraScriptFiles;     // .lua files from the command line (drag and drop), loaded once the game scripts are up
     void ResSetClipRect(float x, float y, float w, float h) override;
+    void SetViewportOffset(float x, float y) override;
+    float viewOffX_ = 0, viewOffY_ = 0;      // (4.6) the border around a game drawn in a restricted aspect ratio
     void ResGetClipRect(float& x, float& y, float& w, float& h) override { if (clipW_ > 0) { x = clipX_; y = clipY_; w = clipW_; h = clipH_; } else { x = 0; y = 0; w = (float)screenWidth_; h = (float)screenHeight_; } }
     float clipX_ = 0, clipY_ = 0, clipW_ = 0, clipH_ = 0;
     float imageSetW_ = 0;                          // the width of the picture set the sprite sheets were loaded from (480 for images/480x320), 0 if unknown
@@ -419,6 +424,8 @@ public:
     void SetupCompoObject(const std::string& object, const std::vector<CompoItem>& items, float scale) override;
     bool CanvasMakeSprite(const std::string& name, int width, int height, int pivotX, int pivotY, bool save, const std::string& file) override;
     int CreateSilhouette(const std::string& name, const std::string& source, float r, float g, float b, float a, int outline) override;
+    int AddOutline(const std::string& name, const std::string& source, int width, float r, float g, float b, float a, bool behind) override;
+    std::map<std::string, Image> runtimePixels_;   // (4.6) the pixels of the sprites made at run time (createSilhouette, addOutline), so that one can be made from another
     int CreatePolygonSprite(const std::string& name, const std::string& source, const std::vector<float>& verts, int outline, float darken, bool fill, const std::vector<std::vector<float>>& holes) override;
     bool CanvasLoadSprite(const std::string& name, const std::string& file, int pivotX, int pivotY) override;
     void DrawRect(float r, float g, float b, float a, float x1, float y1, float x2, float y2, bool inWorld) override;
@@ -499,6 +506,24 @@ public:
 
 private:
     void OnContact(PhysObject& a, PhysObject& b, ContactHandle& contact);
+    // Classic 4.0 / Seasons 4.x (exe 0x42d744): a glue (collider 10) that touches a bird or an egg welds it to its plunger once the step is over
+    std::vector<std::pair<std::string, std::string>> pendingGlue_;
+    int glueJoints_ = 0;
+    void ApplyPendingGlue();
+    // Seasons 4.1.0 portals (exe 0x42f7f5 begin contact, 0x430000 end contact, the transfer class at 0x43d3a0 / 0x43de40)
+    struct PortalTransfer {
+        std::string traveller, portal, target;
+        float cosE = 1, sinE = 0, entryAngle = 0, targetAngle = 0;   // E and T of the exe: the angle of the portal + pi
+        float holeX = 0, holeY = 0, exitX = 0, exitY = 0, exitAngle = 0, exitVX = 0, exitVY = 0;
+        float minSpeed = 0, delay = 0, timer = 0, alpha = 1;
+        bool waiting = false, recompute = false;
+    };
+    std::vector<PortalTransfer> portals_;
+    void BeginPortal(PhysObject& portal, PhysObject& traveller);
+    void EndPortal(PhysObject& portal, PhysObject& traveller);
+    void UpdatePortals(float dt);
+    void PortalExitVelocity(PortalTransfer& t);
+    void CallGlobalWithName(const char* fn, const std::string& name);
     void UpdateKillTimers(float dt);
     void SyncTuning(int& velIter, int& posIter);
     // Lua access to the theme layers and the camera (getCamera, getThemeLayers, setThemeLayer)
@@ -740,6 +765,7 @@ private:
 
     RenderBackend* backend_ = nullptr;
     int screenWidth_ = 1024, screenHeight_ = 768;
+    int winW_ = 1024, winH_ = 768;      // (4.6) the window; screenWidth_ / screenHeight_ are what is left of it inside the borders of a restricted aspect ratio
     bool sizeKnown_ = false;
     int reqW_ = 0, reqH_ = 0;
     bool hasReq_ = false;

@@ -29,11 +29,13 @@ extern const unsigned int kFriendsServerLuaSize;
 extern const unsigned char kFriends2NativesLua[];
 extern const unsigned int kFriends2NativesLuaSize;
 extern const unsigned char kStellaNativesLua[];
+extern const unsigned char kSeasons6NativesLua[];
 extern const unsigned char kAchievementsPageLua[];
 extern const unsigned int kAchievementsPageLuaSize;
 extern const unsigned char kCoinsLanguageLua[];
 extern const unsigned int kCoinsLanguageLuaSize;
 extern const unsigned int kStellaNativesLuaSize;
+extern const unsigned int kSeasons6NativesLuaSize;
 extern const unsigned char kMotionLua[];
 extern const unsigned int kMotionLuaSize;
 extern const unsigned char kSpaceEditorLua[];
@@ -56,9 +58,14 @@ void EnsureClassicEditor(lua_State* L) {
     }
     lua_pop(L, 1);                           // updateEditor
     // v3.1: a 1.6.x game (1.6.0 joints) without a joint window of its own (1.6.2) gets Seasons' window and the editor that opens it
+    // (4.6) a game is taken to make the 1.6.0 joints by its version, or, when its options.lua gives none or another numbering, by its own level code reading
+    // the joints' enableMotor / coordType (the plain J of the older editors was used for those)
     bool jointPage = false, forced = false;
     if (luaL_loadstring(L, "local e = ...; local v = _G.tonumber(_G.string.match(_G.tostring(e.gameVersionNumber or ''), '^(%d+%.%d+)')); "
-                           "return e.EditorJointPage == nil and e.Page ~= nil and e.TextItem ~= nil and v ~= nil and v >= 1.6") == 0) {
+                           "local x = false; for _, n in _G.ipairs({'loadLevelInternal', 'loadLevel', 'createJoints', 'loadJoints', 'saveLevel'}) do "
+                           "local f = e[n]; if _G.type(f) == 'function' then local ok, d = _G.pcall(_G.string.dump, f); "
+                           "if ok and (_G.string.find(d, 'enableMotor', 1, true) or _G.string.find(d, 'coordType', 1, true)) then x = true end end end; "
+                           "return e.EditorJointPage == nil and e.Page ~= nil and e.TextItem ~= nil and ((v ~= nil and v >= 1.6) or x)") == 0) {
         lua_pushvalue(L, -2);
         if (lua_pcall(L, 1, 1, 0) == 0) jointPage = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
@@ -196,6 +203,20 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
         "    for i = #list, 1, -1 do if list[i] == fn then G.table.remove(list, i); engine.hookCount = engine.hookCount - 1; return true end end\n"
         "    return false\n"
         "end\n"
+        "-- (4.6) engine.on('readFile', function(path, text) ... end): every script and level file the exe reads passes through the handlers, in order. A handler returns\n"
+        "-- new text (it replaces the file, and the next handler sees it), false (the file is not there) or nothing (no change). text is nil for a missing file.\n"
+        "function engine.readFileFilter(path, text)\n"
+        "    local list = handlers.readFile\n"
+        "    if not list then return nil end\n"
+        "    local changed = nil\n"
+        "    for i = 1, #list do\n"
+        "        local ok, r = G.pcall(list[i], path, text)\n"
+        "        if not ok then G.print('engine.on(readFile): ' .. G.tostring(r))\n"
+        "        elseif r == false then return false\n"
+        "        elseif G.type(r) == 'string' then text = r; changed = r end\n"
+        "    end\n"
+        "    return changed\n"
+        "end\n"
         "function engine.emit(event, ...)\n"
         "    local list = handlers[event]\n"
         "    if not list then return end\n"
@@ -205,6 +226,27 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
         "    end\n"
         "end\n"
         "env.engine = engine\n");
+    // (4.6) every file the exe reads goes through engine.on("readFile") handlers (engine.readFileFilter above)
+    ab::SetReadFileHook([this](const std::string& path, std::vector<uint8_t>& bytes, bool found) -> int {
+        lua_State* L = L_;
+        const int top = lua_gettop(L);
+        int result = 0;
+        lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+        lua_getfield(L, -1, "engine");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "readFileFilter");
+            if (lua_isfunction(L, -1)) {
+                lua_pushstring(L, path.c_str());
+                if (found) lua_pushlstring(L, (const char*)bytes.data(), bytes.size()); else lua_pushnil(L);
+                if (lua_pcall(L, 2, 1, 0) == 0) {
+                    if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) result = -1;
+                    else if (lua_type(L, -1) == LUA_TSTRING) { size_t n = 0; const char* s = lua_tolstring(L, -1, &n); bytes.assign(s, s + n); result = 1; }
+                }
+            }
+        }
+        lua_settop(L, top);
+        return result;
+    });
     {   // v3.3: the motion library (tweens, teleport, any movement, the rewind history as a movement), src/lua/motion.lua
         lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
         if (luaL_loadbuffer(L_, (const char*)kMotionLua, kMotionLuaSize, "motion.lua") == 0) {
@@ -366,12 +408,22 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
             "                local vx, vy = env.getVelocity(name)\n"
             "                local ang = env.getAngle(name) or 0\n"
             "                local c, s = _G.math.cos(ang), _G.math.sin(ang)\n"
-            "                local fx, fy = field(o, \"forceX\") or 0, field(o, \"forceY\") or 0\n"
+            // (4.6) Classic 4.0 exe 0x430505: forceRelative (when it is not 0) turns with the object and is not scaled; otherwise forceX and forceY are
+            // multiplied by the object's mass; with a targetVelocity, an axis that already moves that fast the same way gets no force
+            "                local fx, fy = 0, 0\n"
             "                local fr = field(o, \"forceRelative\")\n"
-            "                if fr and fr ~= 0 then\n"
-            "                    local tv = field(o, \"targetVelocity\")\n"
-            "                    local along = vx * c + vy * s\n"
-            "                    if not tv or tv == 0 or (fr > 0 and along < tv) or (fr < 0 and along > -tv) then fx, fy = fx + fr * c, fy + fr * s end\n"
+            "                if _G.type(fr) == \"number\" and _G.math.abs(fr) > 1e-6 then\n"
+            "                    fx, fy = fr * c, fr * s\n"
+            "                else\n"
+            "                    local mass = _G.type(o.mass) == \"number\" and o.mass or 0\n"
+            "                    local ax, ay = field(o, \"forceX\"), field(o, \"forceY\")\n"
+            "                    fx = _G.type(ax) == \"number\" and ax * mass or 0\n"
+            "                    fy = _G.type(ay) == \"number\" and ay * mass or 0\n"
+            "                end\n"
+            "                local tv = field(o, \"targetVelocity\")\n"
+            "                if _G.type(tv) == \"number\" and (fx ~= 0 or fy ~= 0) then\n"
+            "                    if _G.math.abs(vx) >= tv and fx * vx >= 0 then fx = 0 end\n"
+            "                    if _G.math.abs(vy) >= tv and fy * vy >= 0 then fy = 0 end\n"
             "                end\n"
             "                if fx ~= 0 or fy ~= 0 then env.applyForceNative(name, fx, fy) end\n"
             "                local k = field(o, \"airResistance\") or 0\n"
@@ -593,7 +645,7 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
     }
 }
 
-ScriptHost::~ScriptHost() { SaveStatesShutdown(L_); lua_close(L_); }
+ScriptHost::~ScriptHost() { ab::SetReadFileHook(nullptr); SaveStatesShutdown(L_); lua_close(L_); }
 
 // Pops the top value into the script environment under `name`.
 void ScriptHost::SetEnvField(const char* name) {
@@ -647,6 +699,7 @@ void ScriptHost::LoadPersisted(const char* tableName, const char* fileName, bool
         std::vector<uint8_t> sw;
         ab::SetSaveFamilySpace(IsSpaceDataFolder() || (ab::ReadLuaFile(config_.scriptPath + "/blocks_tatooine.lua", sw) && !sw.empty()));
     }
+    ab::SetSaveDeviceTables(config_.seasons4);
     std::string path = platform_.ResolveUserFile(fileName, true), text;
     bool encrypted = false;
     if (onlyIfExists && !ab::ReadSaveFile(path, text, encrypted)) return;
@@ -694,7 +747,17 @@ void ScriptHost::LoadPersisted(const char* tableName, const char* fileName, bool
 }
 
 bool ScriptHost::RunFile(const std::string& path) {
-    if (LoadInEnv(path) != 0 || lua_pcall(L_, 0, 0, 0) != 0) {
+    int failed = LoadInEnv(path);
+    if (!failed) {
+        if (std::getenv("AB_TRACE")) {       // a stack trace with the error, to find the function that fails
+            int base = lua_gettop(L_);
+            lua_getglobal(L_, "debug"); lua_getfield(L_, -1, "traceback"); lua_remove(L_, -2);
+            lua_insert(L_, base);
+            failed = lua_pcall(L_, 0, 0, base);
+            lua_remove(L_, base);
+        } else failed = lua_pcall(L_, 0, 0, 0);
+    }
+    if (failed) {
         error_ = path + ": " + lua_tostring(L_, -1);
         lua_pop(L_, 1);
         return false;
@@ -941,6 +1004,21 @@ bool ScriptHost::LoadScripts() {
             lua_pop(L_, 1);
         }
     }
+    {   // v4.6: Angry Birds Seasons 6.6.2's native services (NativePlatformScore, NativeCloudPayment ...), only for its data (scripts/EventManager.lua and PC_DRM.lua)
+        std::vector<uint8_t> probe, probe2, probe3;
+        if (ab::ReadLuaFile(config_.scriptPath + "/EventManager.lua", probe) && !probe.empty() && ab::ReadLuaFile(config_.scriptPath + "/subsystemsapi.lua", probe2) && !probe2.empty()
+            && ab::ReadLuaFile(config_.scriptPath + "/themes/theme51.lua", probe3) && !probe3.empty()) {   // the 6.6.2 theme set (Classic 2.2.0, Hatchery and 8.0.3 share the other two files)
+            seasons6_ = true;
+            lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
+            const char* overrideFile = std::getenv("AB_SEASONS6_NATIVES");   // an edited copy of seasons6_natives.lua, read at start-up instead of the built-in one
+            const int loaded = overrideFile ? luaL_loadfile(L_, overrideFile) : luaL_loadbuffer(L_, (const char*)kSeasons6NativesLua, kSeasons6NativesLuaSize, "seasons6_natives.lua");
+            if (loaded == 0) {
+                lua_pushvalue(L_, -2);
+                if (lua_pcall(L_, 1, 0, 0) != 0) { std::fprintf(stderr, "seasons 6: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
+            } else { std::fprintf(stderr, "seasons 6: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
+            lua_pop(L_, 1);
+        }
+    }
     auto installSpaceEditor = [&]() {   // v2.5: Angry Birds Space has no editor scripts, the engine brings one (F2 in a level, space_editor.lua)
         lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
         if (luaL_loadbuffer(L_, (const char*)kSpaceEditorLua, kSpaceEditorLuaSize, "space_editor.lua") == 0) {
@@ -970,6 +1048,12 @@ bool ScriptHost::LoadScripts() {
         if (ab::ReadLuaFile(config_.scriptPath + "/blocks_tatooine.lua", tatooine) && !tatooine.empty()) starWars_ = true;
         if (!starWars_) { lua_pushboolean(L_, 1); SetEnvField("abObjectThis"); }   // Seasons 4.x: `this` in a file loaded into an object is that object (lua_api.cpp)
         if (!RunFile(config_.commonScriptPath + "/gamelogic.lua")) return false;
+        // 4.6: the game's own isIapEnabled() wants iOS or Android as well (the PC build had no store), so the "+" next to the power-ups and the shop
+        // buttons did nothing: where the store is stood in for (lua_api.cpp, hasIaps), it is enough that the stand-in store has started
+        RunString("local env = _G.getfenv(1)\n"
+                  "if env.hasIaps == true and _G.type(_G.Payment) == \"table\" and _G.Payment.abStandIn then\n"
+                  "    env.isIapEnabled = function() return env.iapEnabled == true end\n"
+                  "end\n");
         // v3.1: without the phone's dynamic asset handler the game loads the picture groups of loadgroups.lua (g_loadgroups), an older list:
         // the groups the newer screens need (HUD_POTION's Power Potion icons, SHOP_NEW, ID ...) are only named in scripts/dynamic/default.lua.
         // Those of its common, main menu, game HUD and in-game lists are added to g_loadgroups
@@ -1002,6 +1086,31 @@ bool ScriptHost::LoadScripts() {
             if (i == 0) { std::vector<uint8_t> ll; const std::string& sp = config_.scriptPath; const bool flat = sp.size() < 7 || sp.compare(sp.size() - 7, 7, "scripts") != 0; if (!ab::ReadLuaFile(config_.scriptPath + files[i], ll) || ll.empty()) { if (!flat) continue;   /* v3.1: Rio HD 2.0.0 has no loadlist.lua either (it builds its list in its script) but is not the first game: only a flat data folder is */ first_ = true; lua_pushnumber(L_, 0); SetEnvField("touches"); lua_pushboolean(L_, 1); SetEnvField("abBoxHalfExtents"); continue; } }   // Angry Birds 1.0 has no loadlist.lua: its gamelogic.lua loads its sheets itself
             if (!RunFile(config_.scriptPath + files[i])) return false;
         }
+    }
+    // Angry Birds Seasons 6.6.2: no starLimits.lua (the limits come from the episode files), and blocks.lua is a script of its own
+    if (seasons6_) {
+        // the exe reads blocks.lua (the block, theme and material definitions) itself once the game's scripts are in
+        RunString(
+            "local env = _G.getfenv(1)\n"
+            "local T = _G.setmetatable({}, {__index = env})\n"
+            "T.this = T\n"
+            "env.blockTable = T\n"
+            "loadLuaFileToObject(scriptPath .. '/blocks.lua', T, '')\n"
+            "env.blockTable = T\n"
+            // a theme is loaded by the name of its graphics set (config/loadgroups/loadgroups.json)
+            "local refresh = T.refreshThemeTable\n"
+            "if _G.type(refresh) == 'function' then\n"
+            "    local function wrapped(name, ...)\n"
+            "        local r = refresh(name, ...)\n"
+            "        for k, t in _G.pairs(T.themes or {}) do\n"
+            "            if _G.type(t) == 'table' and t.graphicSetName == nil and k ~= 'settings' then t.graphicSetName = k end\n"
+            "        end\n"
+            "        return r\n"
+            "    end\n"
+            "    T.refreshThemeTable = wrapped\n"
+            "    env.refreshThemeTable = wrapped\n"
+            "end\n");
+        return true;
     }
     // starLimits.lua, blocks.lua and particles.lua are data files: each fills its own table
     if (!LoadTableFile(L_, "starTable", config_.scriptPath + "/starLimits.lua", &error_)) return false;
@@ -1119,7 +1228,128 @@ bool ScriptHost::LoadScripts() {
         "    function goToMenu()\n"
         "        if startedFromEditor then returnToEditor() else original() end\n"
         "    end\n"
+        "end\n"
+        // (4.6) Esc during a Shift+P playtest goes back to the editor; the same key press (or its release, which the editor reads as "leave") no longer
+        // also leaves the editor for the level list: the editor ignores Escape until the key that brought it back is let go, as in the retail game
+        "local rawReturn = returnToEditor\n"
+        "if _G.type(rawReturn) == \"function\" and _G.type(updateEditor) == \"function\" then\n"
+        "    function returnToEditor(...)\n"
+        "        if (keyPressed and keyPressed[\"ESCAPE\"]) or (keyHold and keyHold[\"ESCAPE\"]) then abEditorSwallowEscape = true end   -- only when Escape brought it back (the pause button does too)\n"
+        "        return rawReturn(...)\n"
+        "    end\n"
+        "    local rawEditor = updateEditor\n"
+        "    abRawUpdateEditor = rawEditor   -- the game's own function, for the checks that read its code (abGravityKeys)\n"
+        "    function updateEditor(...)\n"
+        "        if abEditorSwallowEscape then\n"
+        "            if keyPressed then keyPressed[\"ESCAPE\"] = nil end\n"
+        "            if keyReleased and keyReleased[\"ESCAPE\"] then keyReleased[\"ESCAPE\"] = nil; abEditorSwallowEscape = nil end   -- until that key is let go\n"
+        "        end\n"
+        "        return rawEditor(...)\n"
+        "    end\n"
         "end\n");
+    // (4.6) res.setClipRect for modders: tweens between rectangles, fills (meters), a stack of nested clips and easing curves. The native stays as it was
+    // for the games' own calls with four numbers; everything here is Lua that a mod can read or replace (docs/SCRIPTING.md, "Clipping").
+    RunString(R"LUA(
+local env = _G.getfenv(1)
+local res = env.res or _G.res
+if _G.type(res) == "table" and res.setClipRect and not res.abClipExtras then
+    res.abClipExtras = true
+    local rawSet, rawGet = res.setClipRect, res.getClipRect
+    local floor, sin, cos, pi, sqrt, min, max = _G.math.floor, _G.math.sin, _G.math.cos, _G.math.pi, _G.math.sqrt, _G.math.min, _G.math.max
+    local function bounce(t)
+        if t < 1 / 2.75 then return 7.5625 * t * t
+        elseif t < 2 / 2.75 then t = t - 1.5 / 2.75 return 7.5625 * t * t + 0.75
+        elseif t < 2.5 / 2.75 then t = t - 2.25 / 2.75 return 7.5625 * t * t + 0.9375 end
+        t = t - 2.625 / 2.75 return 7.5625 * t * t + 0.984375
+    end
+    res.easings = {
+        linear = function(t) return t end,
+        inQuad = function(t) return t * t end,
+        outQuad = function(t) return 1 - (1 - t) * (1 - t) end,
+        inOutQuad = function(t) if t < 0.5 then return 2 * t * t end return 1 - 2 * (1 - t) * (1 - t) end,
+        inCubic = function(t) return t * t * t end,
+        outCubic = function(t) return 1 - (1 - t) ^ 3 end,
+        inOutCubic = function(t) if t < 0.5 then return 4 * t * t * t end return 1 - 4 * (1 - t) ^ 3 end,
+        inSine = function(t) return 1 - cos(t * pi / 2) end,
+        outSine = function(t) return sin(t * pi / 2) end,
+        inOutSine = function(t) return 0.5 - cos(t * pi) / 2 end,
+        inBack = function(t) return 2.70158 * t * t * t - 1.70158 * t * t end,
+        outBack = function(t) t = t - 1 return 1 + 2.70158 * t * t * t + 1.70158 * t * t end,
+        outElastic = function(t) if t <= 0 or t >= 1 then return t end return 2 ^ (-10 * t) * sin((t * 10 - 0.75) * (2 * pi / 3)) + 1 end,
+        outBounce = bounce,
+        inBounce = function(t) return 1 - bounce(1 - t) end,
+        inExpo = function(t) return t <= 0 and 0 or 2 ^ (10 * t - 10) end,
+        outExpo = function(t) return t >= 1 and 1 or 1 - 2 ^ (-10 * t) end,
+        inCirc = function(t) return 1 - sqrt(1 - t * t) end,
+        outCirc = function(t) return sqrt(1 - (t - 1) * (t - 1)) end,
+    }
+    -- res.ease(name or function, t): t clamped to 0..1 and passed through the curve (an unknown name is linear)
+    function res.ease(e, t)
+        t = max(0, min(1, t or 0))
+        if _G.type(e) == "function" then return e(t) end
+        return (res.easings[e or "linear"] or res.easings.linear)(t)
+    end
+    local function norm(x, y, w, h)
+        if w < 0 then x, w = x + w, -w end
+        if h < 0 then y, h = y + h, -h end
+        return x, y, w, h
+    end
+    -- res.setClipRect(x, y, w, h [, tween]): tween = { from = {x, y, w, h}, t = 0..1, ease = name or function } draws the rectangle that far from `from`
+    -- to (x, y, w, h). Negative widths and heights are turned round. With no arguments the whole screen is drawn again.
+    function res.setClipRect(x, y, w, h, tween)
+        if x == nil then return rawSet(0, 0, env.screenWidth or 0, env.screenHeight or 0) end
+        if _G.type(tween) == "table" and _G.type(tween.from) == "table" then
+            local k, f = res.ease(tween.ease, tween.t or 1), tween.from
+            x, y = f[1] + (x - f[1]) * k, f[2] + (y - f[2]) * k
+            w, h = f[3] + (w - f[3]) * k, f[4] + (h - f[4]) * k
+        end
+        x, y, w, h = norm(x, y, w, h)
+        return rawSet(x, y, w, h)
+    end
+    function res.resetClipRect() return rawSet(0, 0, env.screenWidth or 0, env.screenHeight or 0) end
+    -- res.clipFill(x, y, w, h, amount [, direction [, ease]]): the part of the rectangle a meter at `amount` (0..1, or 0..100 when above 1) shows.
+    -- direction: "right" (grows from the left edge, the default), "left", "up" (from the bottom), "down", "center" (from the middle out), "vertical" (middle, up and down)
+    function res.clipFill(x, y, w, h, amount, direction, ease)
+        local a = amount or 0
+        if a > 1 then a = a / 100 end
+        a = res.ease(ease, a)
+        local d = direction or "right"
+        if d == "left" then x, w = x + w * (1 - a), w * a
+        elseif d == "up" then y, h = y + h * (1 - a), h * a
+        elseif d == "down" then h = h * a
+        elseif d == "center" then x, w = x + w * (1 - a) / 2, w * a
+        elseif d == "vertical" then y, h = y + h * (1 - a) / 2, h * a
+        else w = w * a end
+        return rawSet(x, y, w, h)
+    end
+    -- res.pushClipRect(x, y, w, h [, tween]) clips to the part of this rectangle inside the current clip; res.popClipRect() puts the previous one back
+    local stack = {}
+    function res.pushClipRect(x, y, w, h, tween)
+        local cx, cy, cw, ch = rawGet()
+        if not cw or cw <= 0 or ch <= 0 then cx, cy, cw, ch = 0, 0, env.screenWidth or 0, env.screenHeight or 0 end   -- no clip yet: the whole screen
+        stack[#stack + 1] = {cx, cy, cw, ch}
+        res.setClipRect(x, y, w, h, tween)
+        local nx, ny, nw, nh = rawGet()
+        local l, t = max(nx, cx), max(ny, cy)
+        local r, b = min(nx + nw, cx + cw), min(ny + nh, cy + ch)
+        return rawSet(l, t, max(0, r - l), max(0, b - t))
+    end
+    function res.popClipRect()
+        local top = stack[#stack]
+        if top == nil then return res.resetClipRect() end
+        stack[#stack] = nil
+        return rawSet(top[1], top[2], top[3], top[4])
+    end
+    function res.clipDepth() return #stack end
+    -- res.withClip(x, y, w, h, fn, ...): draws fn(...) inside the rectangle, then puts the clip back (an error in fn does not leave the clip on)
+    function res.withClip(x, y, w, h, fn, ...)
+        res.pushClipRect(x, y, w, h)
+        local ok, err = _G.pcall(fn, ...)
+        res.popClipRect()
+        if not ok then _G.error(err, 0) end
+    end
+end
+)LUA");
     // The scripts' debug tools (fps 0/F, background 9, hit boxes / sleeping objects 8, level clear C, shift+arrows to change level, ...)
     // are all behind `not releaseBuild` or cheatsEnabled. releaseBuild itself must stay true: false unlocks every level and episode
     // (resetSettings, the level select). So the cheats are switched on, and the two per-frame functions that read the debug keys run
@@ -1452,7 +1682,7 @@ bool ScriptHost::Update(float dt, float realDt) {
             "env.abGravityKeys = function()   -- world gravity in the editor of every game: Shift+G +1, Ctrl+G -1, Shift+Ctrl+G back to 20 (a game whose editor already has these keys, like the classic one and Seasons 2.4.1's, keeps its own)\n"
             "    if gravNative == nil then\n"
             "        gravNative = true\n"
-            "        local okd, dump = _G.pcall(_G.string.dump, env.updateEditor)\n"
+            "        local okd, dump = _G.pcall(_G.string.dump, env.abRawUpdateEditor or env.updateEditor)\n"
             "        if okd and env.updateEditor and env.setWorldGravity and not _G.string.find(dump, \"orldGravity\", 1, true) then gravNative = false end\n"
             "    end\n"
             "    if gravNative or env.currentGameMode ~= env.updateEditor or env.objects == nil or env.keyPressed == nil or not env.keyPressed[\"G\"] or not env.keyHold then return end\n"

@@ -63,6 +63,8 @@ public:
     virtual void SetRestitution(float r) { (void)r; }      // Star Wars setRestitution (0x419d10): the value goes into the body's shape data (+0x14 of the record at +100)
     virtual void SetFriction(float f) { (void)f; }         // 3.x setFriction: every fixture
     virtual void ResizeCircle(float r) { (void)r; }        // 3.x resizeCircle: the radius of every circle fixture, the mass is worked out again
+    virtual void ResizeBox(float w, float h) { (void)w; (void)h; }          // 6.6.2 resizeBox: every polygon fixture becomes a w x h box (full size), the mass is worked out again
+    virtual void ResizePolygon(const std::vector<float>& xy) { (void)xy; }   // 6.6.2 resizePolygon: every polygon fixture takes the points (x, y pairs)
     virtual void SetDensity(float d) { (void)d; }          // v2.5: every fixture, then the mass is worked out again
     virtual void SetActive(bool on) = 0;
     virtual float ShapeRadius() const = 0;               // the first fixture's skin radius (polygons) or radius (circles)

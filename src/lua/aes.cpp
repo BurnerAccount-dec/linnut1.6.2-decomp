@@ -1,11 +1,14 @@
 #include <cstdlib>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include "lua/aes.h"
 #include "lua/sevenzip.h"
 #include "lua/dec_folder.h"
 #include <fstream>
 #include <iterator>
+#include <functional>
+#include <utility>
 
 namespace ab {
 
@@ -148,6 +151,8 @@ void AesEncryptCbc(const uint8_t key[32], const std::vector<uint8_t>& in, std::v
 
 static bool g_spaceFamily = false;
 void SetSaveFamilySpace(bool space) { g_spaceFamily = space; }
+static bool g_deviceTables = false;
+void SetSaveDeviceTables(bool on) { g_deviceTables = on; }
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) int __stdcall MoveFileExA(const char* from, const char* to, unsigned long flags);
@@ -220,7 +225,10 @@ bool ReadSaveFile(const std::string& path, std::string& text, bool& encrypted, c
     // read: they add the frame time to it and stop at the menu ("attempt to perform arithmetic on field 'playtime'"), the retail games
     // too. Only that field is put back to a number (the total of the table's numbers); the rest of the progress is kept, and the file
     // as it was is kept once as <file>.original
-    if (!g_spaceFamily) {
+    // (Classic 4.0 and Seasons 4.x keep playtime, gameStarts and the rest as one entry per device themselves: left as they are)
+    if (g_deviceTables && !g_spaceFamily) {
+        // a 4.0 / Seasons 4.x save that version 4.5 wrote with the total as one number: the scripts index it per device, so the number
+        // is turned back into an empty table (the play time counts again from zero; the original table is in <file>.original)
         size_t at = 0;
         while ((at = text.find("playtime", at)) != std::string::npos) {
             size_t i = at + 8;
@@ -229,7 +237,28 @@ bool ReadSaveFile(const std::string& path, std::string& text, bool& encrypted, c
             if (!word || i >= text.size() || text[i] != '=') { at += 8; continue; }
             i++;
             while (i < text.size() && std::isspace((unsigned char)text[i])) i++;
-            if (i >= text.size() || text[i] != '{') { at += 8; continue; }
+            size_t end = i;
+            while (end < text.size() && (std::isdigit((unsigned char)text[end]) || text[end] == '.' || text[end] == '-' || text[end] == '+' || text[end] == 'e' || text[end] == 'E')) end++;
+            if (end == i) { at += 8; continue; }
+            text.replace(i, end - i, "{}");
+            at = i;
+        }
+    }
+    // v4.6: gameStarts is kept per device by the same saves, and the older games add to it the same way (1.0.0: "arithmetic on field 'gameStarts'")
+    // (4.6) and every other counter the 1.x games add to (birdsShooted: "arithmetic on field '?'" when a bird is shot)
+    if (!g_spaceFamily && !g_deviceTables) for (const std::string field : {std::string("playtime"), std::string("gameStarts"), std::string("birdsShooted"), std::string("pigsDestroyed"),
+            std::string("woodBlocksDestroyed"), std::string("iceBlocksDestroyed"), std::string("rockBlocksDestroyed"), std::string("backwardsBirdCount"),
+            std::string("gameRestarted"), std::string("totalLevelsCompleted"), std::string("cumulativeStars")}) {
+        const size_t fl = field.size();
+        size_t at = 0;
+        while ((at = text.find(field, at)) != std::string::npos) {
+            size_t i = at + fl;
+            const bool word = (at == 0 || !(std::isalnum((unsigned char)text[at - 1]) || text[at - 1] == '_')) && i < text.size() && !(std::isalnum((unsigned char)text[i]) || text[i] == '_');
+            while (i < text.size() && std::isspace((unsigned char)text[i])) i++;
+            if (!word || i >= text.size() || text[i] != '=') { at += fl; continue; }
+            i++;
+            while (i < text.size() && std::isspace((unsigned char)text[i])) i++;
+            if (i >= text.size() || text[i] != '{') { at += fl; continue; }
             size_t end = i;
             int depth = 0;
             for (; end < text.size(); end++) {
@@ -258,7 +287,34 @@ bool ReadSaveFile(const std::string& path, std::string& text, bool& encrypted, c
     return true;
 }
 
+static bool ReadLuaFileRaw(const std::string& path, std::vector<uint8_t>& bytes);
+
+// (4.6) the way into every file the exe reads: config.lua's replaceFiles, then the scripts' readFile hook
+static std::vector<std::pair<std::string, std::string>> g_replaceFiles;
+static std::function<int(const std::string&, std::vector<uint8_t>&, bool)> g_readHook;
+void SetFileReplacements(const std::vector<std::pair<std::string, std::string>>& list) { g_replaceFiles = list; }
+void SetReadFileHook(std::function<int(const std::string&, std::vector<uint8_t>&, bool)> hook) { g_readHook = std::move(hook); }
+
 bool ReadLuaFile(const std::string& path, std::vector<uint8_t>& bytes) {
+    std::string norm = path;
+    for (char& c : norm) if (c == '\\') c = '/';
+    std::string from = path;
+    for (const auto& r : g_replaceFiles)      // the end of the path matches the key: "scripts/gamelogic.lua", "levels/pack1/Level1.lua"
+        if (norm.size() >= r.first.size() && norm.compare(norm.size() - r.first.size(), r.first.size(), r.first) == 0 && (norm.size() == r.first.size() || norm[norm.size() - r.first.size() - 1] == '/')) { from = r.second; break; }
+    bool found = ReadLuaFileRaw(from, bytes);
+    if (!found) bytes.clear();
+    static bool inHook = false;
+    if (g_readHook && !inHook) {
+        inHook = true;
+        const int r = g_readHook(path, bytes, found);
+        inHook = false;
+        if (r < 0) { bytes.clear(); return false; }
+        if (r > 0) return true;
+    }
+    return found;
+}
+
+static bool ReadLuaFileRaw(const std::string& path, std::vector<uint8_t>& bytes) {
     if (ReadDecOverride(path, bytes)) return true;       // --use-dec: an edited plain copy in the dec folder wins
     std::ifstream f(path.c_str(), std::ios::binary);
     if (!f) return false;
@@ -278,6 +334,17 @@ bool ReadLuaFile(const std::string& path, std::vector<uint8_t>& bytes) {
         if (plain.size() > 6 && plain[0] == '7' && plain[1] == 'z' && plain[2] == 0xBC && plain[3] == 0xAF) {   // Star Wars: a 7z archive with the script inside
             std::vector<uint8_t> unpacked;
             if (SevenZipExtractFirst(plain, unpacked)) { bytes = unpacked; firstKey = k; break; }
+            continue;
+        }
+        static const uint8_t kLzmaSig[9] = {0x89, 'L', 'Z', 'M', 'A', 0x0d, 0x0a, 0x1a, 0x0a};   // Seasons 6.x: an LZMA stream (props, dictionary, 8 byte size) after this signature
+        if (plain.size() > 9 + 13 && std::memcmp(plain.data(), kLzmaSig, 9) == 0) {
+            uint64_t outSize = 0;
+            for (int i = 7; i >= 0; i--) outSize = (outSize << 8) | plain[9 + 5 + i];
+            std::vector<uint8_t> unpacked;
+            if (outSize > 0 && outSize < (64u << 20)) {
+                unpacked.resize((size_t)outSize);
+                if (LzmaDecode(plain.data() + 9, plain.data() + 22, plain.size() - 22, unpacked.data(), unpacked.size())) { bytes = unpacked; firstKey = k; break; }
+            }
             continue;
         }
         if (plain[0] == 0x1b || text) { bytes = plain; firstKey = k; break; }

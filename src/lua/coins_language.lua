@@ -65,6 +65,7 @@ local function social()
     end
     local name = s.player
     if name == "Player" or name == "" then name = nil end        -- the default name is nobody's account
+    if not name then name = wallet.player end                     -- (4.6) a game without a name (Friends from an .apk): the account its login found on the server
     return s.server or "http://localhost", name
 end
 local function syncQuery()
@@ -131,6 +132,12 @@ env.abFindSocialAccount = function()
     -- (4.4) no name set (Friends has no socialLevels): the wallet's own sync asks the server, so a running server is found, and an account the
     -- wallet is already shared with counts; the server answering without an account is "nosocial" (the game said "unchecked" and never asked)
     if not player then
+        -- (4.6) no name set: the server names the account that logged in last, and the wallet keeps that name from then on
+        local body, why = env.httpGet(server .. "/classic/account", 1.5)
+        if not body and string.find(server, "//localhost", 1, true) then body, why = env.httpGet((string.gsub(server, "//localhost", "//127.0.0.1", 1)) .. "/classic/account", 1.5) end
+        local found = body and string.match(body, "^ok\tfound\t%d+\t([^\n]+)")
+        if found then wallet.player = found save() sync() return "found" end
+        if body and string.match(body, "^ok\tnone") then return "nosocial" end
         if not sync() then return (state.why and string.find(state.why, "older version", 1, true)) and "oldserver" or "noserver" end
         return wallet.account and "found" or "nosocial"
     end

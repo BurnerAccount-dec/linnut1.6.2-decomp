@@ -1,6 +1,6 @@
 -- ENGINE-EPISODES-FILE (the engine looks for this line: a game's own episodes.lua, as in 2.0.0 and later, is left alone)
 -- episodes.lua for the menus from before 2.0.0, where the episodes are written out in gamelogic.lua: Angry Birds Classic 1.6.2 / 1.6.3.1 and Seasons 2.3.0 and
--- before (also the Android and iPhone builds with that menu). Put this file next to gamelogic.lua (data/scripts/); for an .apk or .ipa, next to the .lua file that
+-- before (also the Android and iPhone builds with that menu). Put this file in the extra_scripts folder beside gamelogic.lua (data/scripts/extra_scripts/; next to gamelogic.lua works too); for an .apk or .ipa, in the extra_scripts folder beside the .lua file that
 -- is dragged onto the engine with the game. It is read once at start; leave out whatever should stay as it is. Everything the episode system does is in this one
 -- file: the table you edit is at the top, and below the line "the rest of this file" is the code that makes the menu follow it (nothing to change there).
 --

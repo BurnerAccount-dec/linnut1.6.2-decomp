@@ -311,10 +311,10 @@ The PC build of Classic 4.0 has the mobile store's scripts (`scripts_common/iap_
 
 | Name | What it does here |
 |---|---|
-| `Payment.iapInitPaymentProviders()` | calls `Payment.onPaymentProviderSelected("store")` at once (the game then sets `iapEnabled = true`) |
-| `Payment.iapHasPaymentProvider()` | `true` |
+| `Payment.iapInitPaymentProviders()` | calls `Payment.onPaymentProviderSelected("store")` at once when `isNetworkConnected()` is true (the game then sets `iapEnabled = true`); offline it does nothing (4.6) |
+| `Payment.iapHasPaymentProvider()` | `isNetworkConnected()` (4.6) |
 | `Payment.getIapProducts()` | `{[id] = {id = id, price = "$0.99"}, ...}` from the game's `g_iap_item_info` |
-| `Payment.iapBuyItem(id)` | calls `Payment.onPurchaseStatusChanged(id, 0)` (PAYMENT_SUCCEEDED): the game gives the items |
+| `Payment.iapBuyItem(id)` | calls `Payment.onPurchaseStatusChanged(id, 0)` (PAYMENT_SUCCEEDED): the game gives the items; offline `(id, 1)`, a failed purchase (4.6) |
 | `Payment.iapRestoreItems()` | calls `Payment.onRestoreDone(true)` |
 | `isIapEnabled()` | the global `iapEnabled` |
 
@@ -492,6 +492,61 @@ Because the objects are drawn in groups, an object of a higher `z` that sits in 
 ## Engine-added script functions: full reference
 
 These functions do not exist in any of the original games. A script can use them in every game (unless the text says otherwise); a script that never calls them behaves exactly as before. They are registered in `src/lua/lua_api.cpp`. Every function that takes an object name accepts the names `objects.world` uses, and a name that does not exist never raises an error: the function returns `false` / `nil` (as written below) and does nothing.
+
+### Every file the exe reads: `engine.on("readFile")` (4.6)
+
+`engine.on("readFile", function(path, text) ... end)` is called for every script and level file the exe reads after the handler is set (decrypted already; `text` is nil when the file is missing). Return a string to replace the contents, `false` to make the file missing, or nothing. Handlers run in the order they were added. With `replaceFiles` in `config.lua` (docs/USAGE.md) even gamelogic.lua, which is read before any handler exists, can be swapped.
+
+```lua
+engine.on("readFile", function(path, text)
+	if path:find("levels/pack1/Level1.lua", 1, true) and text then return text:gsub("WoodBlock", "StoneBlock") end
+end)
+```
+
+### Clipping: `res.setClipRect` and friends (4.6)
+
+The native `res.setClipRect(x, y, w, h)` (screen pixels) is extended in Lua; every call the games make keeps working.
+
+| Call | What it does |
+|---|---|
+| `res.setClipRect(x, y, w, h [, tween])` | Clips drawing to the rectangle. Negative widths and heights are turned round. With no arguments the whole screen is drawn again. `tween = { from = {x, y, w, h}, t = 0..1, ease = "outCubic" }` clips to the rectangle that far along from `from` to `(x, y, w, h)`. |
+| `res.resetClipRect()` | The whole screen again. |
+| `res.clipFill(x, y, w, h, amount [, direction [, ease]])` | The part of the rectangle a meter at `amount` shows (0 to 1, or 0 to 100 when above 1). `direction`: `"right"` (grows from the left, default), `"left"`, `"up"`, `"down"`, `"center"`, `"vertical"`. `ease` bends the amount. |
+| `res.pushClipRect(x, y, w, h [, tween])` / `res.popClipRect()` | Nested clips: the new rectangle is cut to the current one; pop puts the previous clip back. `res.clipDepth()` is how many are pushed. |
+| `res.withClip(x, y, w, h, fn, ...)` | Draws `fn(...)` clipped to the rectangle and puts the clip back, even if `fn` fails. |
+| `res.ease(name or function, t)` | `t` (clamped to 0..1) through an easing curve. `res.easings` holds them: `linear`, `inQuad`, `outQuad`, `inOutQuad`, `inCubic`, `outCubic`, `inOutCubic`, `inSine`, `outSine`, `inOutSine`, `inBack`, `outBack`, `outElastic`, `inBounce`, `outBounce`, `inExpo`, `outExpo`, `inCirc`, `outCirc`; add your own to the table. |
+
+The eagle feather meter of 1.6.2 with these:
+
+```lua
+function eagleFeatherFillDraw(page, item, x, y, drawSprites, drawText)
+	local sprite = item.sprite or "EAGLE_METER_FILL"
+	local w, h = _G.res.getSpriteBounds("", sprite)
+	local px, py = _G.res.getSpritePivot("", sprite)
+	_G.res.clipFill(x - px, y - py, w, h, item.fill, "right", "outCubic")
+	_G.res.drawSprite(sprite, item.x, item.y)
+	_G.res.resetClipRect()
+end
+```
+
+### Menu pages from the template: `menuPages` (extra scripts, 4.6)
+
+`extras/extra_scripts/13_menu_pages.lua` builds menu pages of the Classic 1.6.x menu from the template in the game's own comments (item values `updateFunction`, `page`, `action`, `visible`, `selectable`, `sprite`, `text`, `textBoxSize`, `x`, `y`, `hanchor`, `vanchor`, `font`, `sound`, `itemDrawFunction`; page values `titleText`, `titleFont`, `titleSprite`, `backgroundSprite`, `backgroundOverlaySprite`, `backgroundDrawFunction`, `popup`, `font`, `state`, `sound`), filling in the defaults. `menuPages.page(def)` and `menuPages.item(def)` make them, `menuPages.open(page)` shows a page, `menuPages.fillDraw` is a fill meter for any item (`fill` 0..100, `fillDirection`, `fillEase`), and `menuPages.tween(table, key, to, seconds [, ease [, done]])` animates any value. See the top of the file for an example.
+
+### `scaleObject(name, factor [, factorY])` (4.6)
+
+Scales an object's picture and its body together (`setScale` changes only the picture). A body made of one polygon has its points scaled about the object's position, a circle its radius; a body of several pieces only gets the picture. Returns the new scale x and y, or `nil` when there is no such object. The editor's 0 / 9 keys do the same with 1.1 and 1 / 1.1.
+
+### `addOutline(newName, sourceSprite, width [, r, g, b, a [, mode]])` (4.6)
+
+Makes a new sprite called `newName`: `sourceSprite` with an outline `width` pixels wide drawn round its shape, outside it. The colour is `r, g, b, a` (0 to 1, or 0 to 255 when any value is above 1); left out it is solid black. The new sprite is `width` pixels bigger on every side and its pivot moves with it, so it is drawn where the source would be. The source can be a sprite of any loaded sheet or one made at run time with `createSilhouette` or `addOutline`. Calling it again with the same name replaces the sprite. Returns the number of outline pixels, or `nil` when the source cannot be found.
+
+`mode` picks how the outline is made: `"outside"` (the default) only colours the pixels the source does not cover at all, so the sprite itself is left exactly as it was, even where it is half see-through; `"behind"` lays a fattened copy of the shape under the sprite, which also shows through every see-through pixel of it (a half-clear sprite comes out filled in with the outline colour). The aiming aid picks one with `aimingAid.outlineMode`.
+
+```lua
+createSilhouette("PIG_SHADOW", "PIG_1", 0, 0, 0, 0.5)
+addOutline("PIG_SHADOW_OUTLINED", "PIG_SHADOW", 3, 1, 1, 1)   -- a white outline round the shadow
+```
 
 ### `createSilhouette(newName, sourceSprite, r, g, b, a [, outlineWidth])`
 
@@ -1631,3 +1686,9 @@ A file that has its own `void main()` gets this prelude only (write `gl_FragColo
 **Shader creator (console):** `shader templates`, `shader new <name> [template]`, `shader apply <target> <name>`, `shader param <name> <slot> x [y z w]`, `shader check <name>`, `shader reload [name]`, `shader list`, `shader export`. Typical session: `shader new wobble wave`, `shader apply background wobble`, edit `wobble.frag` and watch the picture change, `shader param wobble 0 8` for a stronger wave.
 
 Limits: one shader per sprite; a shader cannot draw outside the sprite it is drawn for; the tiled ground blocks (masked quads) are not shaded; there is no vertex shader of your own and no access to the picture behind the sprite.
+
+### Natives of Angry Birds Seasons 6.6.2 (4.6)
+
+Matched against the iPhone exe of 6.6.2 and available in every game: `setAngleRAD(a)` / `setAngleDEG(a)` (the angle of the draw state), `setObjectColor(name, r, g, b, a [, mode])` (`"colorize"`, `"colorizeAdditive"`, anything else passes the picture through) with `resetObjectColor(name)` (puts back the colour the object had), `useAdditiveBlendingForObject(name, on)`, `doesFileExist(path)`, `hasBody(name)`, `getSystemTimeStamp()` (milliseconds), `setPhysicsIterations(velocity, position)` (the same as `tuning["solver.velocityIterations"]` and `["solver.positionIterations"]`), `setPhysicsEnabledNative(on)` and `setFilterGroup(name, group)`. `resizeBox(name, width, height)` gives every box shape of the object that full size (nothing happens when a side is half a unit or less) and `resizePolygon(name, points)` gives its polygon shapes the points (`{x1, y1, x2, y2 ...}` or `{{x1, y1}, ...}`, at most 8); both work the mass out again.
+
+The scripts of the game itself (`scripts/` with its `EventManager.lua` and `subsystemsapi.lua`) are recognised when the data folder is loaded, and `seasons6_natives.lua` is run first. It answers what the game's start-up code asks of the exe: `NativePlatformScore`, `NativeCloudAssets`, `NativeCloudPayment` (nothing can be bought), `NativeLocalization`, `NativeLocalDate`, `native.TimeStamp` / `native.RovioShelf`, `dynamic` (asset loading, no-ops), `loadLoadList(resolution)` (puts `images/<resolution>/loadlist.json` in the global `loadlist`; a pack that is not there gives an empty list), `readJSONToLuaTable(path, name)`, `createAudioFromLua`, `compareVersions`, `getEpoch` and the Flash animation calls (`flashAnimationLoad`, `drawFlashAnimation` ... still placeholders: they load nothing and draw nothing). The game's `blocks.lua` is run into its own table, which becomes `blockTable`, and every theme gets `graphicSetName` (its own name) when it is read. `setTheme` accepts the theme table as well as its name.

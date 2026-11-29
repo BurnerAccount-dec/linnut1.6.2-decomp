@@ -71,3 +71,7 @@ stopped, and a wallet that was made before any account existed waits here: as so
 wallet's coins are added to the account once. After that the account's coins and the engine's coins are the same.
 
 Angry Birds Friends (engine): "Log in with Facebook" asks /classic/account?player=Name whether a Social account with the player's name (socialLevels.player) exists; the coin window (F10) can share the Friends coins with that account, or move them across.
+
+Without a name in config.lua (socialPlayer), Angry Birds Friends asks /classic/account for the account that logged in last on this server and keeps that name.
+poached-eggs.json (the 63 Poached Eggs levels) is made from the game's own files and is not shipped; put it next to server.js to add them. Without it the server starts
+with one small level, so the level of the day and the level list are never empty.

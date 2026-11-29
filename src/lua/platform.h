@@ -248,6 +248,7 @@ public:
     virtual void GetRenderScaleAround(float& sx, float& sy, float& cx, float& cy) { sx = sy = 1; cx = cy = 0; }
     virtual void GetRenderTranslation(float& tx, float& ty) { tx = ty = 0; }   // where the scripts last moved the render state (drawUITextNative keeps it, as the exe does)
     virtual void SetAlpha(float a) { (void)a; }
+    virtual void SetAngle(float a) { (void)a; }          // Seasons 6.6.2 setAngleRAD / setAngleDEG (0x56e5c / 0x56dec): the angle of the draw state
     // the optional pivot arguments of the drawing functions: while on, the render state's scale grows from this point (in the coordinates the function draws in) and not from the origin
     virtual void SetScalePivot(bool on, float x, float y) { (void)on; (void)x; (void)y; }
     // v2.2: the colour that sprites are multiplied by (1, 1, 1: no tint), setRenderState arguments 15 to 17 and setTint
@@ -316,6 +317,8 @@ public:
     virtual void SetObjectRestitution(const std::string& n, float r) { (void)n; (void)r; }   // Star Wars setRestitution
     virtual void SetObjectFriction(const std::string& n, float f) { (void)n; (void)f; }
     virtual void ResizeObjectCircle(const std::string& n, float r) { (void)n; (void)r; }
+    virtual void ResizeObjectBox(const std::string& n, float w, float h) { (void)n; (void)w; (void)h; }
+    virtual void ResizeObjectPolygon(const std::string& n, const std::vector<float>& xy) { (void)n; (void)xy; }
     virtual void SetObjectDensity(const std::string& n, float density) { (void)n; (void)density; }   // v2.5 (Star Wars setMass)
     virtual void AddParticlesMode(const std::string& type, float amount, float x, float y, float w, float h, float angle, int mode) { AddParticles(type, amount, x, y, w, h, angle); (void)mode; }
     virtual void DrawParticlesFiltered(int filter) { (void)filter; }                         // 1 background, 2 foreground, 3 notification
@@ -368,6 +371,7 @@ public:
                                const std::string& vAlign, const std::string& hAlign) {
         (void)group; (void)text; (void)x; (void)y; (void)vAlign; (void)hAlign; }
     virtual void ResSetClipRect(float x, float y, float w, float h) { (void)x; (void)y; (void)w; (void)h; }
+    virtual void SetViewportOffset(float x, float y) { (void)x; (void)y; }   // (4.6) setOffsetedViewport: the game is drawn this far from the window's corner, inside black borders
     virtual void ResGetClipRect(float& x, float& y, float& w, float& h) { x = 0; y = 0; w = 0; h = 0; }      // v3.1: Angry Birds Friends saves and restores the clip
     // Hatchery (iPad) egg painter: a paint canvas the brushes are stamped on, shown through the egg-shaped alpha mask of a sprite
     virtual void CanvasInit(int w, int h) { (void)w; (void)h; }
@@ -380,6 +384,7 @@ public:
     virtual bool CanvasMakeSprite(const std::string& name, int width, int height, int pivotX, int pivotY, bool save, const std::string& file) { (void)name; (void)width; (void)height; (void)pivotX; (void)pivotY; (void)save; (void)file; return false; }
     // createSilhouette(newName, sourceSprite, r, g, b, a, outlineWidth): a new sprite with the shape of the source filled with one colour (outlineWidth > 0: only that many pixels along the edge)
     virtual int CreateSilhouette(const std::string& name, const std::string& source, float r, float g, float b, float a, int outline) { (void)name; (void)source; (void)r; (void)g; (void)b; (void)a; (void)outline; return -1; }
+    virtual int AddOutline(const std::string& name, const std::string& source, int width, float r, float g, float b, float a, bool behind) { (void)name; (void)source; (void)width; (void)r; (void)g; (void)b; (void)a; (void)behind; return -1; }   // (4.6) addOutline
     // createPolygonSprite: a copy of `source` cut to a polygon (vertices x,y in 0..1 over the sprite, any outline, concave too); outline > 0 darkens that many pixels along the edge. Returns the pixels inside, -1 if the sprite is unknown
     virtual int CreatePolygonSprite(const std::string& name, const std::string& source, const std::vector<float>& verts, int outline, float darken, bool fill = false, const std::vector<std::vector<float>>& holes = {}) { (void)holes; (void)fill; (void)name; (void)source; (void)verts; (void)outline; (void)darken; return -1; }
     virtual bool CanvasLoadSprite(const std::string& name, const std::string& file, int pivotX, int pivotY) { (void)name; (void)file; (void)pivotX; (void)pivotY; return false; }

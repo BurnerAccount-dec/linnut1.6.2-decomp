@@ -54,6 +54,7 @@ public:
     bool IsSeasonsProduct() const { return config_.seasonsProduct; }
     const std::string& ScriptPath() const { return config_.scriptPath; }   // Seasons 4.x (scripts_common/gamelogic.lua, JSON sheets)
     bool IsMobileData() const { return mobileData_; }
+    bool IsSeasons6() const { return seasons6_; }   // 6.6.2 (iPhone): the native services of seasons6_natives.lua
     bool IsStella() const { return stella_; }   // an .ipa / .apk game: its scripts move many things by a fixed step per update
     bool IsFirstGame() const { return first_; }   // Angry Birds 1.0: no loadlist.lua, blocks start asleep
     bool Draw() { return Call("draw"); }
@@ -88,6 +89,7 @@ private:
     bool space_ = false;
     bool friends2_ = false;   // Angry Birds Friends 2.0.0 (scripts/TutorialMode.lua)
     bool stella_ = false;     // Angry Birds Stella 1.0.0 (scripts/PolaroidMode.lua)
+    bool seasons6_ = false;   // Angry Birds Seasons 6.6.2 (iPhone)
     bool starWars_ = false;
     bool Call(const char* name);
     bool DrawEditorOverlay();

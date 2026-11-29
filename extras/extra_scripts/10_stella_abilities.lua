@@ -35,6 +35,7 @@ stellaMod = {
 		delayAfterCollisionBeforeDamageFactorReset = 0.5, forceActivationAfterCollisionWhileAimingDuration = 1, bgDarkeningAmount = 0.4, stoppingMaterials = {},
 		stoppingMaterialCollisionDamage = 150, explosionRadius = 0.35, explosionForce = 15, explosionScale = 2, aimAppearSpeed = 0.6, tapMaxTime = 0.1,
 		color = { 2, 1, 1 }, lightness = 0, speed = 10,
+		speedBackDuration = 0.5,   -- (4.6) seconds (real time) the game takes to get back to its normal speed when her ability ends or her last chance runs out
 	},
 	luca = {
 		aimDurationStable = 2, aimDurationSpeedUp = 3, aimSlowmo = 0.05, bgDarkeningAmount = 0.3, bgDarkeningTweenInDuration = 0.2, bgDarkeningTweenOutDuration = 0.2,
@@ -52,7 +53,8 @@ stellaMod = {
 	willow = {
 		duration = 4, durationAfterCollision = 4, durationAfterCollisionWhenAbilityActivated = 2, holdThresholdDuration = 0.15, damage = 200, damageFactors = "WillowAbilityDamageFactors",
 		spinSpeed = 220, minSpinSpeed = 10, delayBeforeAim = 0.1, useNewAbility = true, turnSpeed = -1.2, speedWhileTurning = 1,   -- times the speed the bird had when the ability started (Stella's own speeds are far lower than Classic's, so a fixed speed slowed the bird to a crawl)
-		 boostForce = 0.4, boostForceDuration = 2,
+		 boostForce = 0.4, boostForceDuration = 2, keepSpeed = true,   -- (4.6) keepSpeed: she rolls on at the same speed after she hits something (only the direction changes), as in Stella; false lets the physics slow her down
+		
 		aimDurationStable = 0.2, aimDurationSpeedUp = 3, aimSlowmo = 0.3, maxTurn = 360, densityWhenRolling = 1, sensorRadius = 0.35, aimLineLength = 10,
 	},
 	dahlia = {
@@ -60,6 +62,8 @@ stellaMod = {
 		uniformExplosionForce = true, passThroughForce = 0.01, horizontalMovement = false, kickRotationPhysicsOffset = -0.5, bgDarkeningDuration = 1, bgDarkeningAmount = 0.4,
 		explosionScale = 400, passThroughScale = 400, hopX = 0.5, hopY = -1, ghostWidth = 0.6, ghostHeight = 0.4, aimHighlightIntensity = 0.5,
 		color = { 2, 1.2, 1 }, lightness = 0, speed = 3,
+		kickReferenceMass = 1, kickMaxSpeedBoost = 1.5, kickStrength = 4,   -- (4.6) kickStrength: how hard the kick hits (times the push the kick had before)
+		   -- (4.6) the kick pushes with the same force whatever it hits: a body of kickReferenceMass (a Classic wood block) gets the speed it always had, a heavier one less (a stone block, a pig), a lighter one more but at most kickMaxSpeedBoost times that
 	},
 	-- Stella's damage factors (definitions/damagefactors.lua), in Classic's materials: the bird carries one of these while an ability runs
 	damageFactors = {
@@ -83,7 +87,13 @@ do
 
 	------------------------------------------------ the game's time: Stella's setDeltaTimeMultiplier is the engine's gameSpeedFactor
 	local function getMult() return physicsSpeedFactor or 1 end
-	local function setMult(m) physicsSpeedFactor = m ~= 1 and m or nil end      -- (4.2) the physics' speed only: animations, the menus and the scripts' own clocks keep their pace
+	local speedBack = nil      -- (4.6) the game's speed easing back to normal after Stella's ability: { from, t, d }
+	local function setMult(m) speedBack = nil physicsSpeedFactor = m end   -- (4.6) 1, not nil: a game whose own code turns a missing value into 0 froze the world when it was given back      -- (4.2) the physics' speed only: animations, the menus and the scripts' own clocks keep their pace
+	local function easeBack(d)   -- (4.6) back to normal speed over d seconds of real time instead of at once
+		local m = getMult()
+		predictSlowed = false      -- the slow-down near a collision is over too: it would set the speed back at once
+		if m >= 1 or d == nil or d <= 0 then setMult(1) else speedBack = { from = m, t = 0, d = d } end
+	end
 	local function later(delay, fn, real) timers[#timers + 1] = { left = delay, fn = fn, real = real } end
 	local function clamp(v, a, b) return v < a and a or (v > b and b or v) end
 	local function ease(name)     -- motion.ease when there is one, else the plain curve
@@ -122,7 +132,9 @@ do
 		if hits == nil then return out end
 		for _, h in ipairs(hits) do
 			local o = objects.world[h.name]
-			if h.name ~= skip and o ~= nil and not ignored(h.name) and not isBirdObj(o) then out[#out + 1] = h end
+			-- (4.6) the level's ground ("ground" or "Ground", no sprite) counts even when the game keeps it under another key of objects.world or none
+			h.ground = _G.string.lower(h.name or "") == "ground" or (o ~= nil and (matOf(o) == "staticGround" or o.definition == "Ground"))
+			if h.name ~= skip and (h.ground or (o ~= nil and not ignored(h.name) and not isBirdObj(o))) then out[#out + 1] = h end
 		end
 		return out
 	end
@@ -309,7 +321,7 @@ do
 		infos[name].used = true
 		disposeHighlighter(S.hl)
 		S = nil
-		setMult(1)
+		easeBack(c.speedBackDuration)
 	end
 	stellaStartJump = function(o)
 		local c = stellaMod.stella
@@ -416,6 +428,7 @@ do
 		local stop, stopName, list = 1, nil, {}
 		for _, h in ipairs(castHits(o.x, o.y, ex, ey, S.bird)) do
 			local t = objects.world[h.name]
+			if h.ground then stop, stopName = h.fraction, h.name break end   -- (4.6) the ground stops the scream
 			if t ~= nil then
 				if (t.mass or 0) <= 0 or c.rayStoppingMaterials[matOf(t)] then stop, stopName = h.fraction, h.name break end
 				list[#list + 1] = h
@@ -651,7 +664,14 @@ do
 			S.turned = S.turned + a
 			local sp = (S.speed0 or 0) * c.speedWhileTurning
 			setVelocity(name, S.dx * sp, S.dy * sp)
+			S.keep = sp
 			S.holdTimer = S.holdTimer + realDt
+		end
+		if c.keepSpeed and not S.holding then       -- (4.6) a collision changes where she rolls, not how fast
+			local _, vx, vy = getVelocity(name)
+			local len = sqrt(vx * vx + vy * vy)
+			if S.boostTimer ~= nil or S.keep == nil then S.keep = max(S.keep or 0, len) end
+			if len > 0.001 and S.keep > 0 then setVelocity(name, vx / len * S.keep, vy / len * S.keep) S.dx, S.dy = vx / len, vy / len end
 		end
 		S.sx, S.sy = o.x, o.y
 		local cx, cy, r = o.x, o.y, c.sensorRadius * u
@@ -747,7 +767,7 @@ do
 				-- (4.5) only the ground stops the ghost (Stella's StaticGround): the immovable blocks of a Classic level are blocks like any other, the ghost goes through them
 				for _, h in ipairs(g) do
 					local t2 = objects.world[h.name]
-					if t2 ~= nil and (t2.mass or 0) <= 0 and (h.name == "ground" or matOf(t2) == "staticGround" or find(t2.definition or "", "Ground", 1, true)) then S.hitGround = true S.gx, S.gy = h.x, h.y break end
+					if h.ground or t2 ~= nil and (t2.mass or 0) <= 0 and (h.name == "ground" or matOf(t2) == "staticGround" or find(t2.definition or "", "Ground", 1, true)) then S.hitGround = true S.gx, S.gy = h.x, h.y break end
 				end
 			end
 			S.darkening = min(1, S.darkening + realDt / c.bgDarkeningDuration)
@@ -786,7 +806,9 @@ do
 					if th <= b then
 						S.kicked[t.name] = true
 						S.glows[t.name] = { time = 1, x = t.x, y = t.y }
-						pushSpeed(t.name, cos(th) * k * 0.1, sin(th) * k * 0.1, t.x, t.y)
+						local m = objects.world[t.name].mass or c.kickReferenceMass
+						local imp = k * 0.1 * (c.kickStrength or 1) * min(c.kickReferenceMass, c.kickMaxSpeedBoost * m)      -- an impulse: the speed it gives falls with the mass
+						applyImpulse(t.name, cos(th) * imp, sin(th) * imp, t.x, t.y)
 					end
 				end
 			end
@@ -878,6 +900,7 @@ do
 			if a == S.bird then name, other = a, b elseif b == S.bird then name, other = b, a end
 		end
 		if name == nil or ignored(other) then return end
+		if objects.world[other] ~= nil and objects.world[other].collisionEnabled == false then return end   -- (4.6) a portal (or anything with its collision off) is no hit: the bird keeps its ability
 		local o = objects.world[name]
 		local kind = o ~= nil and stellaMod.birds[o.definition or ""] or nil
 		if not kind or not stellaMod.enabled then return end
@@ -915,7 +938,7 @@ do
 			later(c.lastChanceDelayWhenColliding, function()
 				if i.lastChance and (S == nil or S.bird ~= name) then
 					i.lastChance, i.used = false, true
-					setMult(1)
+					easeBack(c.speedBackDuration)
 				end
 			end, true)
 		elseif kind == "luca" or kind == "poppy" then
@@ -963,6 +986,12 @@ do
 		if lucaFade ~= nil then
 			lucaFade.amount = lucaFade.amount - lucaFade.speed * realDt
 			if lucaFade.amount <= 0 then lucaFade = nil end
+		end
+		if speedBack ~= nil then      -- (4.6) Stella's slow motion eases out (1 - cos, as her aim's speed-up does)
+			speedBack.t = speedBack.t + realDt
+			local p = min(1, speedBack.t / speedBack.d)
+			physicsSpeedFactor = p < 1 and (speedBack.from + (1 - speedBack.from) * (1 - cos(p * pi * 0.5))) or 1
+			if p >= 1 then speedBack = nil end
 		end
 		updateHighlighters(realDt)
 		if S ~= nil then

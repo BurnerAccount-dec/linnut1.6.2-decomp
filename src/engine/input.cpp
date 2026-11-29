@@ -90,10 +90,16 @@ void InputBridge::Apply(lua_State* L) {
     FillKeyTable(L, "keyReleased", modal ? none : hideReleased);
     FillKeyTable(L, "keyHold", modal ? none : hideHeld);
 
+    // (4.6) Classic 4.0 / Seasons 4.x: a game in a restricted aspect ratio (Red's Mighty Feathers Egg Defender) is drawn inside black borders, and the exe
+    // adds g_touchesOffsetX / Y (minus the border) to every cursor and touch position, so the game's own coordinates start at the corner of its picture
+    float offX = 0, offY = 0;
+    lua_getfield(L, -1, "g_touchesOffsetX"); if (lua_isnumber(L, -1)) offX = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+    lua_getfield(L, -1, "g_touchesOffsetY"); if (lua_isnumber(L, -1)) offY = (float)lua_tonumber(L, -1); lua_pop(L, 1);
+    const float curX = cursorX_ + offX, curY = cursorY_ + offY;
     lua_getfield(L, -1, "cursor");
     if (lua_istable(L, -1)) {
-        lua_pushnumber(L, cursorX_); lua_setfield(L, -2, "x");
-        lua_pushnumber(L, cursorY_); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, curX); lua_setfield(L, -2, "x");
+        lua_pushnumber(L, curY); lua_setfield(L, -2, "y");
         // both fields are reset every frame: 2.0.0's menus only clear wheelTriggered in the editor, so a flag left
         // true kept sending WHEEL events (the credits page, then every page after it, scrolled by itself)
         lua_pushnumber(L, wheel_); lua_setfield(L, -2, "wheel");
@@ -116,8 +122,8 @@ void InputBridge::Apply(lua_State* L) {
     if (lua_istable(L, -1)) {
         if (down) {
             lua_newtable(L);
-            lua_pushnumber(L, cursorX_); lua_setfield(L, -2, "x");
-            lua_pushnumber(L, cursorY_); lua_setfield(L, -2, "y");
+            lua_pushnumber(L, curX); lua_setfield(L, -2, "x");
+            lua_pushnumber(L, curY); lua_setfield(L, -2, "y");
             lua_rawseti(L, -2, 1);
         } else {
             lua_pushnil(L);

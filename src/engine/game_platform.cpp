@@ -49,6 +49,8 @@ public:
         platform_.scripts_->PerStepForces();
         platform_.Physics().ApplyGravitySensors(dt);
         platform_.Physics().Step(dt, velIter, posIter);
+        platform_.ApplyPendingGlue();
+        if (!platform_.portals_.empty()) platform_.UpdatePortals(dt);
         platform_.Physics().ApplySpeedCaps();
         EmitHook(platform_.scripts_->State(), "physicsStepEnd", nullptr, nullptr, 1, dt);
         static const char* dumpEvery = std::getenv("AB_BODYDUMP");   // debug: print every body each N steps
@@ -259,7 +261,7 @@ float Tune(lua_State* L, const char* key, float def) {
     return r;
 }
 
-// (4.1.2) runs the episodes.lua of the old menus: next to gamelogic.lua, else next to a dragged .lua file (extraScriptFolder); only a file with the ENGINE-EPISODES-FILE line
+// (4.1.2) runs the episodes.lua of the old menus: (4.6) in the extra_scripts folder beside gamelogic.lua or next to it, else the same beside a dragged .lua file (extraScriptFolder); only a file with the ENGINE-EPISODES-FILE line
 static const char* const kEpisodesLoader =
     "local env = _G.getfenv(1)\n"
     "if env.episodesLoaded == nil and _G.type(env.createMenuPages) == 'function' and env.scriptPath and _G.io then\n"
@@ -276,7 +278,8 @@ static const char* const kEpisodesLoader =
     "    if not ok then _G.print('episodes.lua error: ' .. _G.tostring(e2)) end\n"
     "    return true\n"
     "  end\n"
-    "  if not try(env.scriptPath .. '/episodes.lua') and env.extraScriptFolder then try(env.extraScriptFolder .. '/episodes.lua') end\n"
+    "  local done = try(env.scriptPath .. '/extra_scripts/episodes.lua') or try(env.scriptPath .. '/episodes.lua')\n"
+    "  if not done and env.extraScriptFolder then done = try(env.extraScriptFolder .. '/extra_scripts/episodes.lua') or try(env.extraScriptFolder .. '/episodes.lua') end\n"
     "end\n";
 
 // engine.strengthChange(name, other, oldStrength, newStrength) -> number or nil: a script may replace the strength a block is left with after a hit
@@ -419,6 +422,10 @@ PhysicsWorld& GamePlatform::Physics() {
             if (a.isSensor || b.isSensor) { CallCollisionPair("exitTriggerCollision", a.name, b.name); SpaceSensorTouch(a, b, false); }
             CallCollisionPair("exitCollision", a.name, b.name);
             return;
+        }
+        if (scripts_ && scripts_->IsSeasons4() && !portals_.empty() && physics_->materialOf) {
+            const bool pa = physics_->materialOf(a) == "portal", pb = physics_->materialOf(b) == "portal";
+            if (pa != pb) { if (pa) EndPortal(a, b); else EndPortal(b, a); }
         }
         if (!scripts_ || !(a.isSensor || b.isSensor)) return;
         bool space = scripts_->IsSpace();
@@ -635,13 +642,15 @@ void GamePlatform::RunFrame(float dt) {
         } else stellaTimeMult_ = 1.0f;
         lua_pop(L, 1);
         lua_getfield(L, -2, "physicsSpeedFactor");
-        if (lua_isnumber(L, -1) && lua_tonumber(L, -1) > 0) physicsScale = (float)lua_tonumber(L, -1);
+        if (lua_isnumber(L, -1) && lua_tonumber(L, -1) >= 0) physicsScale = (float)lua_tonumber(L, -1);   // (4.6) 0 too: Red's Mighty Feathers' forced tutorial freezes the world with physicsSpeedFactor = 0
         if (scripts_->IsStella()) physicsScale *= stellaTimeMult_;
         lua_settop(L, top);
     }
     Physics().Frame().physicsScale = physicsScale;
     // Angry Birds Space (the exe's 0x482990): every frame each background element moves by its velocity and its scale grows by its scaleSpeed
     if (scripts_ && (scripts_->IsSpace() || scripts_->IsStella()) && newTheme_) { UpdateNewThemeLayers(bgLayers_, dt); UpdateNewThemeLayers(ntFg_, dt); }
+    // (4.6) Classic 4.0 / Seasons 4.x: a background layer with v = ... (Bad Piggies' clouds) drifts by it; the exe moves the layers itself every frame
+    if (scripts_ && scripts_->IsSeasons4() && dt > 0) for (BgLayer& l : bgLayers_) l.offset += l.autoScroll * dt * 60.0f;
     // Space 1.1.0 (iPhone): the planets and clouds drift sideways. velX is in physics units a second, as in the PC exe (0x482990: x += velX * dt,
     // x in physics units), shown at the layer's scale: physicsToWorld * scale pixels of the 1024-wide screen for each unit. (It was taken as
     // 480x320 pixels a frame at 30 fps, which moved the clouds about 3.5 times too fast.)
@@ -1402,8 +1411,8 @@ void GamePlatform::OnContactStarWars(PhysObject& pa, PhysObject& pb, ContactHand
         total += dealt;
         if (o->ignoresScore) total = 0;
     };
-    hit(A, ia, factorA, okA);
-    hit(B, ib, factorB, okB);
+    if (okA) hit(A, ia, factorA, okA);
+    if (okB) hit(B, ib, factorB, okB);
     const bool wasDamageDone = okA || okB;
     wobble(B, force, true); wobble(A, force, true);
     lua_settop(L, top);
@@ -1430,6 +1439,10 @@ void GamePlatform::OnContact(PhysObject& pa, PhysObject& pb, ContactHandle& cont
         CallCollisionPair("enterCollision", pa.name, pb.name);
         return;
     }
+    // (4.6) a body whose collision is off (setCollisionEnabled(false): a portal of the extra scripts, a bird a power-up holds) only overlaps what it touches:
+    // Box2D reports the touch as a sensor contact, which is no hit. No damage and no collision of the game's own, so a bird that flies into a portal comes out
+    // of the other one as it went in (it was taken as having hit something, which spent its ability)
+    if (!pa.collision || !pb.collision) return;
     if (scripts_ && scripts_->IsRio()) {         // Rio (0x40daa6): a hit starts the scale wobble of both objects that have a bounce multiplier
         float dpx = pa.pbody->Mass() * pa.pbody->VelX() - pb.pbody->Mass() * pb.pbody->VelX();
         float dpy = pa.pbody->Mass() * pa.pbody->VelY() - pb.pbody->Mass() * pb.pbody->VelY();
@@ -1456,6 +1469,19 @@ void GamePlatform::OnContact(PhysObject& pa, PhysObject& pb, ContactHandle& cont
     DamageFactorSet factorsA, factorsB;
     ReadContactFields(L, top + 1, a, factorsA);
     ReadContactFields(L, top + 2, b, factorsB);
+    if (scripts_->IsSeasons4() && (a.material == "portal") != (b.material == "portal")) {
+        if (a.material == "portal") BeginPortal(pa, pb); else BeginPortal(pb, pa);
+    }
+    if (scripts_->IsSeasons4()) {      // Classic 4.0 / Seasons 4.x (exe 0x42c980)
+        a.exe40 = b.exe40 = true;
+        a.isStatic = pa.pbody->IsStatic(); b.isStatic = pb.pbody->IsStatic();
+        for (int k = 0; k < 2; k++) {
+            ContactObject& c = k ? b : a;
+            const int idx = top + 1 + k;
+            auto flag = [&](const char* n) { lua_getfield(L, idx, n); bool v = lua_toboolean(L, -1) != 0; lua_pop(L, 1); return v; };
+            c.ignoreGroundDamage = flag("ignoreGroundDamage"); c.ignoreAllDamage = flag("ignoreAllDamage"); c.noCollisionDamage = flag("noCollisionDamage");
+        }
+    }
 
     // the score is read before the callback runs and written after it
     float scoreBefore = 0;
@@ -1512,7 +1538,41 @@ void GamePlatform::OnContact(PhysObject& pa, PhysObject& pb, ContactHandle& cont
         else scripts_->BlockCollision(e.object1, e.object2, e.force, e.wasDamageDone, e.damage);
     }
 
-    if (r.blockScoreAdd > 0) {
+    // exe 0x42d744: a glue (collider 10) against a bird (3) or an egg (6) that has no grabber yet and is not a dead block
+    if (a.exe40) {
+        PhysObject* ob[2] = {&pa, &pb};
+        const int gi = pa.colliderType == 10 ? 0 : (pb.colliderType == 10 ? 1 : -1);
+        if (gi >= 0) {
+            PhysObject& glue = *ob[gi];
+            PhysObject& other = *ob[1 - gi];
+            const int oi = top + 1 + (1 - gi), glueIdx = top + 1 + gi;
+            auto hasKey = [&](int idx, const char* k) { lua_getfield(L, idx, k); bool v = !lua_isnil(L, -1); lua_pop(L, 1); return v; };
+            bool dead = false;
+            lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+            lua_getfield(L, -1, "deadBlocks");
+            if (lua_istable(L, -1)) { lua_getfield(L, -1, pa.name.c_str()); dead = !lua_isnil(L, -1); lua_pop(L, 1); lua_getfield(L, -1, pb.name.c_str()); dead = dead || !lua_isnil(L, -1); lua_pop(L, 1); }
+            lua_pop(L, 2);
+            if (!dead && !hasKey(oi, "grabber") && (other.colliderType == 3 || other.colliderType == 6)) {
+                lua_getfield(L, glueIdx, "plungerName");
+                std::string plunger = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+                lua_pop(L, 1);
+                PhysObject* pl = Physics().Find(plunger);
+                if (pl) {
+                    if (other.colliderType == 6) {
+                        lua_pushstring(L, plunger.c_str()); lua_setfield(L, oi, "grabber");
+                        PushWorldEntry(L, plunger);
+                        if (lua_istable(L, -1)) { lua_pushstring(L, other.name.c_str()); lua_setfield(L, -2, "grabbedEgg"); }
+                        lua_pop(L, 1);
+                    }
+                    other.pbody->SetLinearVelocity(0, 0);
+                    pendingGlue_.push_back({plunger, other.name});
+                    lua_pushboolean(L, 1); lua_setfield(L, oi, "gluedToBlock");
+                }
+            }
+        }
+    }
+
+    if (r.blockScoreAdd > 0 && !a.exe40) {      // 4.0: no native score, the Lua blockCollision adds it
         PushBlockScore(L);
         if (lua_istable(L, -1)) {
             lua_pushnumber(L, scoreBefore + r.blockScoreAdd);
@@ -1524,18 +1584,195 @@ void GamePlatform::OnContact(PhysObject& pa, PhysObject& pb, ContactHandle& cont
 
 // ---- drawing
 
+
+// ---- Seasons 4.1.0 portals (exe 0x42f7f5 and the transfer class 0x43d3a0 / 0x43de40)
+
+void GamePlatform::CallGlobalWithName(const char* fn, const std::string& name) {
+    lua_State* L = scripts_->State();
+    int top = lua_gettop(L);
+    lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+    lua_getfield(L, -1, fn);
+    if (lua_isfunction(L, -1)) {
+        lua_pushlstring(L, name.data(), name.size());
+        if (lua_pcall(L, 1, 0, 0) != 0) std::fprintf(stderr, "script error: %s: %s\n", fn, lua_tostring(L, -1));
+    }
+    lua_settop(L, top);
+}
+
+// 0x43d110: the velocity the traveller leaves with: the entry axis mirrored (portals that face each other) or the heading turned (portals that face
+// the same way), then raised to minSpeedOut
+void GamePlatform::PortalExitVelocity(PortalTransfer& t) {
+    PhysObject* o = Physics().Find(t.traveller);
+    if (!o || !o->pbody) return;
+    const float vx = o->pbody->VelX(), vy = o->pbody->VelY();
+    const float speed = std::sqrt(vx * vx + vy * vy);
+    const float c = std::sin(t.targetAngle) * std::sin(t.entryAngle) + std::cos(t.targetAngle) * std::cos(t.entryAngle);
+    const float delta = std::acos(std::max(-1.0f, std::min(1.0f, c)));
+    const float half = 3.1415927f * 0.5f;
+    const float cosE = std::cos(t.entryAngle), sinE = std::sin(t.entryAngle);
+    if (delta > half) {
+        const float a = std::atan2(vy, vx) + 3.1415927f - (t.entryAngle - t.targetAngle);
+        t.exitVX = std::cos(a) * speed; t.exitVY = std::sin(a) * speed;
+    } else {
+        const float dot2 = (vx * cosE + vy * sinE) * 2.0f;
+        const float rx = vx - dot2 * cosE, ry = vy - dot2 * sinE;
+        float rho = delta;
+        if (t.entryAngle <= t.targetAngle || (t.entryAngle - t.targetAngle) >= 3.1415927f) rho = -delta;
+        const float cr = std::cos(rho), sr = std::sin(rho);
+        t.exitVX = cr * rx + sr * ry;
+        t.exitVY = cr * ry - sr * rx;
+    }
+    if (t.minSpeed > speed) { const float k = t.minSpeed / speed; t.exitVX *= k; t.exitVY *= k; }
+}
+
+void GamePlatform::BeginPortal(PhysObject& portal, PhysObject& traveller) {
+    lua_State* L = scripts_->State();
+    int top = lua_gettop(L);
+    auto definitionOf = [&](const std::string& n) {
+        std::string d;
+        PushWorldEntry(L, n);
+        if (lua_istable(L, -1)) { lua_getfield(L, -1, "definition"); if (lua_type(L, -1) == LUA_TSTRING) d = lua_tostring(L, -1); lua_pop(L, 1); }
+        lua_settop(L, lua_gettop(L) - 1);
+        return d;
+    };
+    // the exit: the other portal of the same kind (the 4.1.0 data names no target anywhere)
+    const std::string def = definitionOf(portal.name);
+    PhysObject* target = nullptr;
+    for (const auto& o : Physics().Objects()) {
+        if (o->name == portal.name || !o->pbody) continue;
+        if (definitionOf(o->name) == def) { target = o.get(); break; }
+    }
+    if (!target || !portal.pbody || !traveller.pbody) { lua_settop(L, top); return; }
+    PortalTransfer t;
+    t.traveller = traveller.name; t.portal = portal.name; t.target = target->name;
+    t.entryAngle = portal.pbody->Angle() + 3.1415927f;
+    t.targetAngle = target->pbody->Angle() + 3.1415927f;
+    t.cosE = std::cos(t.entryAngle); t.sinE = std::sin(t.entryAngle);
+    const float cosT = std::cos(t.targetAngle), sinT = std::sin(t.targetAngle);
+    const float delta = std::acos(std::max(-1.0f, std::min(1.0f, sinT * t.sinE + cosT * t.cosE)));
+    // the portal's own numbers: the material's portalDelay / portalMinSpeedOut, the block's width
+    t.delay = 0.2f; t.minSpeed = 5.0f;
+    lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+    lua_getfield(L, -1, "blockTable");
+    if (lua_istable(L, -1)) {
+        lua_getfield(L, -1, "materials");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "portal");
+            if (lua_istable(L, -1)) { GetNumber(L, lua_gettop(L), "portalDelay", t.delay); GetNumber(L, lua_gettop(L), "portalMinSpeedOut", t.minSpeed); }
+        }
+    }
+    lua_settop(L, top);
+    float width = 0;
+    PushWorldEntry(L, portal.name);
+    if (lua_istable(L, -1)) GetNumber(L, lua_gettop(L), "width", width);
+    lua_settop(L, top);
+    const float px = portal.pbody->PosX(), py = portal.pbody->PosY();
+    const float hole = width * 0.3f;
+    t.holeX = px + hole * t.cosE; t.holeY = py + hole * t.sinE;
+    // where the traveller comes out: its offset from the entry, turned into the exit's frame (mirrored when the portals face away from each other)
+    const float dx = traveller.pbody->PosX() - px, dy = traveller.pbody->PosY() - py;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    t.exitX = target->pbody->PosX(); t.exitY = target->pbody->PosY();
+    if (len > 0) {
+        float phi = std::atan2(dx * t.sinE - dy * t.cosE, dx * t.cosE + dy * t.sinE);
+        if (delta > 3.1415927f * 0.5f) phi = -phi;
+        t.exitX += len * std::cos(t.targetAngle - phi);
+        t.exitY += len * std::sin(t.targetAngle - phi);
+    }
+    t.exitAngle = traveller.pbody->Angle();
+    PortalExitVelocity(t);
+    for (auto& e : portals_) if (e.traveller == t.traveller) { e = t; goto stored; }
+    portals_.push_back(t);
+stored:
+    if (traveller.colliderType == 3) CallGlobalWithName("birdTravellingThroughPortal", traveller.name);
+}
+
+// 0x430000: a traveller that leaves the entry before it has crossed is let go
+void GamePlatform::EndPortal(PhysObject& portal, PhysObject& traveller) {
+    for (size_t i = 0; i < portals_.size(); i++) {
+        PortalTransfer& t = portals_[i];
+        if (t.traveller != traveller.name || t.portal != portal.name) continue;
+        if (t.waiting) return;       // already through
+        portals_.erase(portals_.begin() + i);
+        CallGlobalWithName("objectTeleportationAborted", traveller.name);
+        return;
+    }
+}
+
+// 0x43de40, once for every transfer after the physics step
+void GamePlatform::UpdatePortals(float dt) {
+    for (size_t i = 0; i < portals_.size();) {
+        PortalTransfer& t = portals_[i];
+        PhysObject* o = Physics().Find(t.traveller);
+        bool done = false;
+        if (!o || !o->pbody) done = true;
+        else if (t.waiting) {
+            t.timer -= dt;
+            if (!(0 < t.timer)) {
+                o->pbody->SetActive(true); o->alpha = t.alpha;
+                CallGlobalWithName("objectExitingThroughPortal", t.traveller);
+                done = true;
+            }
+        } else {
+            const float vx = o->pbody->VelX(), vy = o->pbody->VelY();
+            const float speed = std::sqrt(vx * vx + vy * vy);
+            const float half = 3.1415927f * 0.5f;
+            bool go = false;
+            if (!(speed > 0)) t.recompute = true;
+            else if (!(std::acos(std::max(-1.0f, std::min(1.0f, (t.cosE * vx + t.sinE * vy) / speed))) > half)) t.recompute = true;
+            else {
+                if (t.recompute) { PortalExitVelocity(t); t.recompute = false; }
+                const float dx = o->pbody->PosX() - t.holeX, dy = o->pbody->PosY() - t.holeY;
+                const float len = std::sqrt(dx * dx + dy * dy);
+                if (len > 0 && !(std::acos(std::max(-1.0f, std::min(1.0f, (t.cosE * dx + t.sinE * dy) / len))) < half)) go = true;
+            }
+            if (go) {
+                float na;
+                Physics().SetPosition(t.traveller, t.exitX, t.exitY);
+                Physics().SetRotation(t.traveller, t.exitAngle, na);
+                if (!o->pbody->IsStatic()) o->pbody->SetLinearVelocity(t.exitVX, t.exitVY);
+                if (t.delay > 0) {
+                    t.alpha = o->alpha; o->alpha = 0; o->pbody->SetActive(false);
+                    t.waiting = true; t.timer = t.delay;
+                } else {
+                    CallGlobalWithName("objectExitingThroughPortal", t.traveller);
+                    done = true;
+                }
+            }
+        }
+        if (done) portals_.erase(portals_.begin() + i); else i++;
+    }
+}
+
+// exe 0x430d56: for every pair the glue made: the joints of the touched body are destroyed, and the plunger is welded to it at the middle of the two
+void GamePlatform::ApplyPendingGlue() {
+    if (pendingGlue_.empty()) return;
+    std::vector<std::pair<std::string, std::string>> list;
+    list.swap(pendingGlue_);
+    for (const auto& p : list) {
+        for (const std::string& j : Physics().JointsOf(p.second)) Physics().DestroyJoint(j);
+        JointDef d;
+        d.name = "_glue_" + std::to_string(glueJoints_++);
+        d.end1 = p.first; d.end2 = p.second;
+        d.type = 2; d.coordType = 0;
+        Physics().CreateJoint(d);
+    }
+}
+
 void GamePlatform::SetBackend(RenderBackend* backend, int screenWidth, int screenHeight) {
     backend_ = backend;
-    screenWidth_ = screenWidth;
-    screenHeight_ = screenHeight;
+    screenWidth_ = winW_ = screenWidth;
+    screenHeight_ = winH_ = screenHeight;
+    viewOffX_ = viewOffY_ = 0;
 }
 
 void GamePlatform::Resize(int screenWidth, int screenHeight) {
-    bool changed = sizeKnown_ && (screenWidth != screenWidth_ || screenHeight != screenHeight_);
-    const int oldW = screenWidth_, oldH = screenHeight_;
+    bool changed = sizeKnown_ && (screenWidth != winW_ || screenHeight != winH_);
+    const int oldW = winW_, oldH = winH_;
     sizeKnown_ = true;
-    screenWidth_ = screenWidth;
-    screenHeight_ = screenHeight;
+    screenWidth_ = winW_ = screenWidth;
+    screenHeight_ = winH_ = screenHeight;
+    viewOffX_ = viewOffY_ = 0;      // the script sets its border again in the next update
     if (!scripts_) return;
     lua_State* L = scripts_->State();
     lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
@@ -1584,7 +1821,15 @@ bool GamePlatform::CheckForLuaFile(const std::string& path) {
 void GamePlatform::BeginFrame() {
     cursorDrawn_ = false;
     ShadersEveryFrame();
-    if (backend_) backend_->BeginFrame(screenWidth_, screenHeight_, bgR_, bgG_, bgB_);
+    if (backend_) {
+        if (viewOffX_ != 0 || viewOffY_ != 0) {
+            // the borders are black; the picture takes the background colour inside them
+            backend_->BeginFrame(winW_, winH_, 28 / 255.0f, 28 / 255.0f, 28 / 255.0f);
+            const float x0 = viewOffX_, y0 = viewOffY_, x1 = (float)winW_ - viewOffX_, y1 = (float)winH_ - viewOffY_;
+            const float xy[8] = {x0, y0, x1, y0, x1, y1, x0, y1}, uv[8] = {0, 0, 1, 0, 1, 1, 0, 1};
+            backend_->DrawQuad(-1, xy, uv, bgR_, bgG_, bgB_, 1);
+        } else backend_->BeginFrame(winW_, winH_, bgR_, bgG_, bgB_);
+    }
 }
 
 void GamePlatform::EndFrame() {
@@ -1616,8 +1861,27 @@ void GamePlatform::EndFrame() {
         }
         lua_settop(L, top);
     }
+    if (backend_ && (viewOffX_ != 0 || viewOffY_ != 0)) {
+        // (4.6) the borders of a restricted aspect ratio stay black: a sky or background drawn across the whole window covered them (Classic 4.0.0 showed the sky in them)
+        backend_->SetClip(false, 0, 0, 0, 0);
+        backend_->SetBlend(0);
+        const float c = 28 / 255.0f, W = (float)winW_, H = (float)winH_, ox = viewOffX_, oy = viewOffY_;
+        const float uv[8] = {0, 0, 1, 0, 1, 1, 0, 1};
+        if (ox > 0) {
+            const float left[8] = {0, 0, ox, 0, ox, H, 0, H}, right[8] = {W - ox, 0, W, 0, W, H, W - ox, H};
+            backend_->DrawQuad(-1, left, uv, c, c, c, 1);
+            backend_->DrawQuad(-1, right, uv, c, c, c, 1);
+        }
+        if (oy > 0) {
+            const float topBar[8] = {0, 0, W, 0, W, oy, 0, oy}, bottomBar[8] = {0, H - oy, W, H - oy, W, H, 0, H};
+            backend_->DrawQuad(-1, topBar, uv, c, c, c, 1);
+            backend_->DrawQuad(-1, bottomBar, uv, c, c, c, 1);
+        }
+    }
     if (!cursors_.empty() && backend_) {
         backend_->SetClip(false, 0, 0, 0, 0);
+        const float keepOffX = viewOffX_, keepOffY = viewOffY_;
+        viewOffX_ = viewOffY_ = 0;      // (4.6) the cursor's position already counts the border
         RenderState keep = state_;
         std::vector<PendingCursor> list;
         list.swap(cursors_);
@@ -1629,6 +1893,7 @@ void GamePlatform::EndFrame() {
         }
         state_ = keep;
         FlushZ();
+        viewOffX_ = keepOffX; viewOffY_ = keepOffY;
     }
     if (keepLast_ && backend_) { lastFrame_.clear(); backend_->ReadPixels(lastFrame_, lastW_, lastH_); }
     if (!captureFile_.empty() && backend_) {
@@ -1771,6 +2036,25 @@ void GamePlatform::EmitQuad(QueuedQuad& q) {
         }
         inEffect = false;
     }
+    static bool inBright = false;
+    if (!inBright && q.tex >= 0 && (q.r > 1.0f || q.g > 1.0f || q.b > 1.0f)) {
+        // (4.6) a tint above 1 brightens (setTint(2, 1, 1, name), the highlights of the extra scripts): the fixed-function renderer clamps a vertex colour
+        // to 1, so the quad is drawn at up to 1 and then added again, once for each further 1 of the tint: texture * tint, as a shader would multiply it
+        inBright = true;
+        QueuedQuad base = q;
+        base.r = std::min(q.r, 1.0f); base.g = std::min(q.g, 1.0f); base.b = std::min(q.b, 1.0f);
+        EmitQuad(base);
+        float er = q.r - 1.0f, eg = q.g - 1.0f, eb = q.b - 1.0f;
+        for (int pass = 0; pass < 3 && (er > 0 || eg > 0 || eb > 0); pass++) {
+            QueuedQuad add = q;
+            add.blend = 1;
+            add.r = std::max(0.0f, std::min(er, 1.0f)); add.g = std::max(0.0f, std::min(eg, 1.0f)); add.b = std::max(0.0f, std::min(eb, 1.0f));
+            EmitQuad(add);
+            er -= 1.0f; eg -= 1.0f; eb -= 1.0f;
+        }
+        inBright = false;
+        return;
+    }
     size_t pos = zQueue_.size();
     if (q.kind == 1 && spriteCount_ > 0) {
         size_t from = zQueue_.size();
@@ -1803,8 +2087,10 @@ void GamePlatform::FlushZ() {
         backend_->SetBlend(c.blend);
         const int want = (c.mask < 0 && c.prog > 0) ? ShaderProgram(c.prog - 1) : -1;     // v3.3
         if (want != program || want >= 0) { backend_->SetProgram(want, want >= 0 ? ShaderParams(c.prog - 1) : nullptr); program = want; }
-        if (c.mask >= 0) { backend_->SetTileTint(c.r, c.g, c.b); backend_->DrawMaskedQuad(c.tex, c.mask, c.xy, c.tuv, c.uv, c.alpha); }
-        else backend_->DrawQuad(c.tex, c.xy, c.uv, c.r, c.g, c.b, c.alpha);
+        float xy[8];
+        for (int i = 0; i < 4; i++) { xy[i * 2] = c.xy[i * 2] + viewOffX_; xy[i * 2 + 1] = c.xy[i * 2 + 1] + viewOffY_; }
+        if (c.mask >= 0) { backend_->SetTileTint(c.r, c.g, c.b); backend_->DrawMaskedQuad(c.tex, c.mask, xy, c.tuv, c.uv, c.alpha); }
+        else backend_->DrawQuad(c.tex, xy, c.uv, c.r, c.g, c.b, c.alpha);
     }
     backend_->SetBlend(0);
     if (program >= 0) backend_->SetProgram(-1, nullptr);
@@ -1813,7 +2099,16 @@ void GamePlatform::FlushZ() {
 void GamePlatform::ResSetClipRect(float x, float y, float w, float h) {
     FlushZ();
     clipX_ = x; clipY_ = y; clipW_ = w; clipH_ = h;
-    if (backend_) backend_->SetClip(true, x, y, w, h);
+    if (backend_) backend_->SetClip(true, x, y, w, h);      // (the scripts add the border to a clip rectangle themselves, as GL's scissor box ignores the viewport)
+}
+
+// (4.6) setOffsetedViewport(x, y): Classic 4.0 / Seasons 4.x draw a game that asks for a restricted aspect ratio (g_use_restricted_aspect_ratio: Red's Mighty
+// Feathers Egg Defender, 4:3) inside black borders. What was queued before is drawn at the old offset first.
+void GamePlatform::SetViewportOffset(float x, float y) {
+    if (x == viewOffX_ && y == viewOffY_) return;
+    FlushZ();
+    viewOffX_ = x; viewOffY_ = y;
+    screenWidth_ = winW_ - (int)(2 * x + 0.5f); screenHeight_ = winH_ - (int)(2 * y + 0.5f);   // what the game sees of the window
 }
 
 const GamePlatform::TextureInfo* GamePlatform::TextureFor(const SpriteSheet& sheet) {
@@ -1845,7 +2140,9 @@ const GamePlatform::TextureInfo* GamePlatform::TextureFile(const std::string& pa
     std::string error;
     const bool discs = path.size() >= 20 && path.compare(path.size() - 20, 20, "ab_builtin_discs.png") == 0;
     if (discs) MakeDiscAtlas(image);
-    bool loaded = discs || LoadPngFile(path, image, &error);
+    const Image* streamed = StreamAtlas(path);   // v4.6: a pixel-stream sheet of Seasons 6.6.2, decoded when its json was read
+    if (streamed) image = *streamed;
+    bool loaded = discs || streamed || LoadPngFile(path, image, &error);
     if (!loaded && path.size() > 4 && path.compare(path.size() - 4, 4, ".png") == 0) {   // the Android builds keep their images as .pvr (a tiling texture is asked for as .png)
         std::string alt = path.substr(0, path.size() - 4) + ".pvr", altError;
         if (LoadPngFile(alt, image, &altError)) loaded = true; else if (altError.find("cannot open") == std::string::npos) error = altError;
@@ -2446,6 +2743,16 @@ void GamePlatform::ResizeObjectCircle(const std::string& n, float r) {
     if (PhysObject* o = Physics().Find(n)) { o->pbody->ResizeCircle(r); o->radiusField = r; }   // Classic 4.0 (0x43d1e0): getRadius gives it back
 }
 
+// resizeBox / resizePolygon (Seasons 6.6.2, 0x50d68 / 0x50dd4): nothing changes for a box that is half a unit or less on a side
+void GamePlatform::ResizeObjectBox(const std::string& n, float w, float h) {
+    if (std::fabs(w) <= 0.5f || std::fabs(h) <= 0.5f) return;
+    if (PhysObject* o = Physics().Find(n)) o->pbody->ResizeBox(w, h);
+}
+
+void GamePlatform::ResizeObjectPolygon(const std::string& n, const std::vector<float>& xy) {
+    if (PhysObject* o = Physics().Find(n)) o->pbody->ResizePolygon(xy);
+}
+
 void GamePlatform::SetObjectRestitution(const std::string& n, float r) {
     if (PhysObject* o = Physics().Find(n)) o->pbody->SetRestitution(r);
 }
@@ -2873,7 +3180,10 @@ void GamePlatform::SetTheme(const std::string& themeArg) {
                             lua_pop(L, 1);
                             lua_rawgeti(L, -1, 5);
                             if (lua_isboolean(L, -1)) layer.looping = lua_toboolean(L, -1) != 0;
-                            else if (lua_isnumber(L, -1)) layer.autoScroll = (float)lua_tonumber(L, -1);     // Rio: the layer drifts by this many pixels a frame
+                            else if (lua_isnumber(L, -1) && !(scripts_ && scripts_->IsSeasons4())) layer.autoScroll = (float)lua_tonumber(L, -1);     // Rio: the layer drifts by this many pixels a frame. (4.6) Not in Classic 4.0 / Seasons 4.x: there a number here is the layer's position (Surf and Turf page 2, theme20: 800), which drifted 800 pixels a frame; their layers drift by v = ...
+                            lua_pop(L, 1);
+                            lua_getfield(L, -1, "v");       // (4.6) Classic 4.0 / Seasons 4.x: v = pixels a second, the same convention as a foreground layer's (Bad Piggies' clouds: v = -150): the layer drifts
+                            if (lua_isnumber(L, -1) && layer.autoScroll == 0.0f) layer.autoScroll = -(float)lua_tonumber(L, -1) / 60.0f;
                             lua_pop(L, 1);
                             lua_rawgeti(L, -1, 6);
                             layer.hasFixedX = lua_isnumber(L, -1) != 0;         // the Seasons crane layers carry a position here; Piglantis' fixed layers (the islands) have none and start at the level's left edge
@@ -4416,6 +4726,23 @@ void GamePlatform::AddParticles(const std::string& type, float amount, float x, 
         if (lua_istable(TL, -1)) { lua_getfield(TL, -1, "engine"); if (lua_istable(TL, -1)) { lua_getfield(TL, -1, "particle"); if (lua_isfunction(TL, -1)) hookL = TL; } }
         lua_settop(TL, top);
     }
+    // (4.6) Classic 4.0 (0x443c50) and Seasons 4.x: particle_target = {targetX, targetY, killEarlyPercent}: the particle is born with the speed that takes it from where it
+    // is to the target in lifeTime / killEarlyPercent seconds (the emitter's speed is dropped). The script changes the target before each call (the suction of the
+    // Egg Defender suckers), so it is read now and not with the definition
+    bool hasTarget = false; float targetX = 0, targetY = 0, killEarly = 1;
+    if (TL && scripts_->IsSeasons4() && !scripts_->IsStarWars() && !scripts_->IsStella()) {
+        int top = lua_gettop(TL);
+        lua_getfield(TL, LUA_REGISTRYINDEX, "ab.env"); lua_getfield(TL, -1, "particleTable");
+        if (lua_istable(TL, -1)) { lua_getfield(TL, -1, "particles"); if (lua_istable(TL, -1)) { lua_getfield(TL, -1, type.c_str()); if (lua_istable(TL, -1)) {
+            lua_getfield(TL, -1, "particle_target");
+            if (lua_istable(TL, -1)) {
+                const int pt = lua_gettop(TL);
+                hasTarget = GetNumber(TL, pt, "targetX", targetX) && GetNumber(TL, pt, "targetY", targetY);
+                if (!GetNumber(TL, pt, "killEarlyPercent", killEarly) || killEarly <= 0) killEarly = 1;
+            }
+        } } }
+        lua_settop(TL, top);
+    }
     for (int i = 0; (float)i < amount; i++) {
         Particle p;
         p.def = d;
@@ -4447,6 +4774,10 @@ void GamePlatform::AddParticles(const std::string& type, float amount, float x, 
         } else {
             p.vx = (d->maxVelX - d->minVelX) * Rand01() + d->minVelX;
             p.vy = (d->maxVelY - d->minVelY) * Rand01() + d->minVelY;
+        }
+        if (hasTarget && d->lifeTime > 0) {
+            const float t = d->lifeTime / killEarly;
+            p.vx = (targetX - p.x) / t; p.vy = (targetY - p.y) / t;
         }
         if (d->space) p.angle = ((d->maxAngle - d->minAngle) * Rand01() + d->minAngle) * 0.017453292f + (d->useSpawnerAngle ? angle : 0.0f);
         // (4.5) Classic 4.0 (0x443c0f..0x443c7b) and Seasons 4.x (0x44426e..0x4442d6): the sprite starts turned by a second pick from the emitter's
@@ -5295,6 +5626,70 @@ int GamePlatform::CreateSilhouette(const std::string& name, const std::string& s
     TextureInfo info; info.handle = backend_->CreateTexture(out); info.width = w; info.height = h;
     textures_["canvas:/" + name] = info;
     AddRuntimeSprite(sprites_, name, w, h, sp->pivotX, sp->pivotY);
+    runtimePixels_[name] = out;
+    return count;
+}
+
+// (4.6) addOutline(newName, sourceSprite, width [, r, g, b, a]): a copy of the sprite with an outline `width` pixels wide drawn round its shape (outside it),
+// in one colour (black when left out). The new sprite is that much bigger on every side and its pivot moves with it, so it lands where the source would.
+// The source can be a sprite of a sheet or one made at run time (createSilhouette, addOutline). Returns the number of outline pixels, or -1.
+int GamePlatform::AddOutline(const std::string& name, const std::string& source, int width, float r, float g, float b, float a, bool behind) {
+    if (!backend_ || width <= 0) return -1;
+    const SpriteSheet* sheet = nullptr;
+    const Sprite* sp = sprites_.Find(source, &sheet);
+    if (!sp) return -1;
+    const int w = sp->w, h = sp->h;
+    if (w <= 0 || h <= 0) return -1;
+    Image src;      // the source's own pixels (premultiplied), w x h
+    auto made = runtimePixels_.find(source);
+    if (made != runtimePixels_.end()) src = made->second;
+    else {
+        if (!sheet) return -1;
+        Image whole;
+        std::string error;
+        if (!LoadPngFile(sheet->directory + "/" + sheet->image, whole, &error)) { Print("addOutline: " + error); return -1; }
+        src.width = w; src.height = h; src.rgba.assign((size_t)w * h * 4, 0);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int sx = sp->x + x, sy = sp->y + y;
+                if (sx < whole.width && sy < whole.height) std::memcpy(&src.rgba[((size_t)y * w + x) * 4], &whole.rgba[((size_t)sy * whole.width + sx) * 4], 4);
+            }
+    }
+    if (src.width != w || src.height != h) return -1;
+    auto channel = [](float v) { return std::min(255.0f, std::max(0.0f, v > 1.0f ? v : v * 255.0f)); };
+    const float cr = channel(r), cg = channel(g), cb = channel(b), ca = a > 1.0f ? std::min(a, 255.0f) / 255.0f : std::max(0.0f, a);
+    const int W = width, ow = w + 2 * W, oh = h + 2 * W;
+    Image out;
+    out.width = ow; out.height = oh;
+    out.rgba.assign((size_t)ow * oh * 4, 0);
+    int count = 0;
+    for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+            int edge = 0;      // the most solid source pixel within a disc of radius W: how much outline this pixel gets
+            for (int dy = -W; dy <= W && edge < 255; dy++)
+                for (int dx = -W; dx <= W && edge < 255; dx++) {
+                    if (dx * dx + dy * dy > W * W) continue;
+                    int qx = x - W + dx, qy = y - W + dy;
+                    if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
+                    { int al = src.rgba[((size_t)qy * w + qx) * 4 + 3]; edge = std::max(edge, behind ? al : (al > 0 ? 255 : 0)); }   // outside: any covered pixel counts as solid, so a see-through source gets a full outline
+                }
+            const int sx = x - W, sy = y - W;
+            const uint8_t* s = (sx >= 0 && sy >= 0 && sx < w && sy < h) ? &src.rgba[((size_t)sy * w + sx) * 4] : nullptr;
+            const float sa = s ? s[3] / 255.0f : 0.0f;
+            // behind: the outline is a fattened copy under the sprite and shows through every see-through pixel of it (a half-clear sprite is filled in);
+            // outside: only the pixels the source does not cover at all get the outline, so the sprite itself is left as it was
+            const float oa = behind ? (edge / 255.0f) * ca * (1.0f - sa) : (sa > 0 ? 0.0f : (edge / 255.0f) * ca);
+            if (oa > 0 && sa == 0) count++;
+            uint8_t* px = &out.rgba[((size_t)y * ow + x) * 4];
+            px[0] = (uint8_t)std::lround(std::min(255.0f, (s ? s[0] : 0) + cr * oa));
+            px[1] = (uint8_t)std::lround(std::min(255.0f, (s ? s[1] : 0) + cg * oa));
+            px[2] = (uint8_t)std::lround(std::min(255.0f, (s ? s[2] : 0) + cb * oa));
+            px[3] = (uint8_t)std::lround(std::min(255.0f, 255.0f * (sa + oa)));
+        }
+    TextureInfo info; info.handle = backend_->CreateTexture(out); info.width = ow; info.height = oh;
+    textures_["canvas:/" + name] = info;
+    AddRuntimeSprite(sprites_, name, ow, oh, sp->pivotX + W, sp->pivotY + W);
+    runtimePixels_[name] = out;
     return count;
 }
 

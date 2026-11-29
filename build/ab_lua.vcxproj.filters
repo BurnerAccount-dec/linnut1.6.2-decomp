@@ -61,6 +61,9 @@
     <ClCompile Include="C:\Users\Hugofritz\Downloads\engine\build\generated\stella_natives_lua.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="C:\Users\Hugofritz\Downloads\engine\build\generated\seasons6_natives_lua.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="C:\Users\Hugofritz\Downloads\engine\build\generated\achievements_page_lua.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -115,6 +118,9 @@
       <Filter>CMake Rules</Filter>
     </CustomBuild>
     <CustomBuild Include="C:\Users\Hugofritz\Downloads\engine\build\CMakeFiles\4b833ba4255d54c1b7265e6dc7dd62a4\stella_natives_lua.cpp.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="C:\Users\Hugofritz\Downloads\engine\build\CMakeFiles\4b833ba4255d54c1b7265e6dc7dd62a4\seasons6_natives_lua.cpp.rule">
       <Filter>CMake Rules</Filter>
     </CustomBuild>
     <CustomBuild Include="C:\Users\Hugofritz\Downloads\engine\build\CMakeFiles\4b833ba4255d54c1b7265e6dc7dd62a4\achievements_page_lua.cpp.rule">

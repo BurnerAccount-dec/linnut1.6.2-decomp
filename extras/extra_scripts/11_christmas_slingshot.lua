@@ -5,7 +5,7 @@
 -- 0.3 pi either way) and two stiff springs, the top one welded on. The bird in the slingshot is tied to the fifth part, so the tree bends when the bird is pulled
 -- back, and a stand-in bird sits on the tree; when the bird is shot five Christmas baubles fly with it, in a fan of 8 degrees, and pass through everything for
 -- 0.2 seconds. The next bird comes after 1.5 seconds instead of 1. The normal slingshot and its rubber band are not drawn while the tree is up.
--- F6 in a level puts the tree up or takes it down (christmasSlingshot.key); christmasSlingshot.enabled = true puts it up in every level.
+-- Insert in a level puts the tree up or takes it down (christmasSlingshot.key); christmasSlingshot.enabled = true puts it up in every level.
 --
 -- The pictures and sounds are Friends' own and are not in Classic: make a folder named xmas_slingshot in the game's data folder (beside scripts) and copy into it,
 -- from the Angry Birds Friends 2.0.0 apk (open it as a zip):
@@ -16,7 +16,8 @@
 
 christmasSlingshot = {
 	enabled = false,
-	key = "F6",
+	key = "INSERT",   -- (4.6) Insert: F6 is a restart key in some games
+	ballsHitBird = false,                         -- (4.6) false: the baubles never touch the bird they were shot with (both in filter group 77: objects of the same group above 0 never touch)
 	folder = "xmas_slingshot",
 	parts = 6,
 	offsets = { -0.3, 2.5, 4.5, 6.3, 7.5, 9.5 },   -- how far above the slingshot's spot each part starts (metres)
@@ -180,6 +181,7 @@ do
 				local a = angle - spread * 0.5 + spread * i / C.ammunition
 				applyImpulse(name, impulse * fraction * cos(a), impulse * fraction * sin(a), o.x, o.y)
 				setFilterMask(name, 0)
+				if not C.ballsHitBird and type(setFilterGroup) == "function" then setFilterGroup(name, 77) setFilterGroup(bird.name, 77) end
 				pending[#pending + 1] = { name = name, left = 0.2 }
 			end
 		end

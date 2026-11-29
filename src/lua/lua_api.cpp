@@ -552,8 +552,10 @@ int l_loadLuaFileToObject(lua_State* L) {
                         "if env.isIapEnabled == nil then env.isIapEnabled = function() return env.iapEnabled == true end end\n"
                         "if _G.Payment ~= nil then return end\n"
                         "local P = {abStandIn = true}\n"
-                        "P.iapInitPaymentProviders = function() if P.onPaymentProviderSelected then P.onPaymentProviderSelected('store') end end\n"
-                        "P.iapHasPaymentProvider = function() return true end\n"
+                        // (4.6) the store answers only with a network connection (isNetworkConnected, a real check): offline there is no store and a purchase fails, as on a phone without one
+                        "local function online() return _G.type(env.isNetworkConnected) ~= 'function' or env.isNetworkConnected() == true end\n"
+                        "P.iapInitPaymentProviders = function() if P.onPaymentProviderSelected and online() then P.onPaymentProviderSelected('store') end end\n"
+                        "P.iapHasPaymentProvider = function() return online() end\n"
                         "P.getIapProducts = function()\n"
                         "  local t = {}\n"
                         "  for id, info in _G.pairs(_G.type(env.g_iap_item_info) == 'table' and env.g_iap_item_info or {}) do\n"
@@ -562,7 +564,7 @@ int l_loadLuaFileToObject(lua_State* L) {
                         "  end\n"
                         "  return t\n"
                         "end\n"
-                        "P.iapBuyItem = function(id) if P.onPurchaseStatusChanged then P.onPurchaseStatusChanged(id, 0) end end\n"
+                        "P.iapBuyItem = function(id) if P.onPurchaseStatusChanged then P.onPurchaseStatusChanged(id, online() and 0 or 1) end end\n"
                         "P.iapRestoreItems = function() if P.onRestoreDone then P.onRestoreDone(true) end end\n"
                         "_G.Payment = P\n";
                     lua_pushboolean(L, 1);
@@ -1286,6 +1288,20 @@ int l_setupCompoObject(lua_State* L) {
 int l_createSilhouette(lua_State* L) {
     int n = P(L)->CreateSilhouette(S(L, 1), S(L, 2), lua_isnoneornil(L, 3) ? 1.0f : N(L, 3), lua_isnoneornil(L, 4) ? 1.0f : N(L, 4),
                                    lua_isnoneornil(L, 5) ? 1.0f : N(L, 5), lua_isnoneornil(L, 6) ? 1.0f : N(L, 6), lua_isnoneornil(L, 7) ? 0 : (int)N(L, 7));
+    if (n < 0) lua_pushnil(L); else lua_pushinteger(L, n);
+    return 1;
+}
+// (4.6) addOutline(newName, sourceSprite, width [, r, g, b, a]) -> number of outline pixels, or nil
+//   Makes a new sprite called newName: sourceSprite with an outline `width` pixels wide round its shape, outside it, in one colour (r, g, b, a as for
+//   createSilhouette, 0 to 1 or 0 to 255; black and solid when left out). The sprite grows by `width` on every side and its pivot moves with it, so it is drawn
+//   in the same place as the source. The source can be any sprite a sheet knows or one made at run time (createSilhouette, addOutline, captureSprite is not).
+//   (4.6) mode, the 8th argument: "outside" (the default) draws the outline only round the shape, the sprite's own pixels untouched; "behind" is a
+//   fattened copy laid under the sprite, which also shows through every see-through pixel of it.
+//   Calling it again with the same newName replaces the earlier sprite.
+int l_addOutline(lua_State* L) {
+    int n = P(L)->AddOutline(S(L, 1), S(L, 2), (int)N(L, 3), lua_isnoneornil(L, 4) ? 0.0f : N(L, 4), lua_isnoneornil(L, 5) ? 0.0f : N(L, 5),
+                             lua_isnoneornil(L, 6) ? 0.0f : N(L, 6), lua_isnoneornil(L, 7) ? 1.0f : N(L, 7),
+                             lua_type(L, 8) == LUA_TSTRING && std::string(lua_tostring(L, 8)) == "behind");
     if (n < 0) lua_pushnil(L); else lua_pushinteger(L, n);
     return 1;
 }
@@ -2759,6 +2775,32 @@ int l_getScale(lua_State* L) {
     lua_pushnumber(L, sx); lua_pushnumber(L, sy);
     return 2;
 }
+// (4.6) scaleObject(name, factor [, factorY]): the object's picture and its body grow together (setScale only changes the picture). A single polygon fixture
+// has its points scaled about the body's position, a circle its radius; an object of several fixtures only gets the picture. Returns the new scale x, y
+int l_scaleObject(lua_State* L) {
+    const std::string n = S(L, 1);
+    const float fx = N(L, 2), fy = lua_isnumber(L, 3) ? N(L, 3) : fx;
+    float sx = 1, sy = 1;
+    if (!P(L)->GetObjectScale(n, sx, sy)) { lua_pushnil(L); return 1; }
+    P(L)->SetObjectScale(n, sx * fx, sy * fy);
+    std::vector<std::vector<float>> polys;
+    float ox = 0, oy = 0;
+    if (PushObjectsTable(L, "world")) {
+        lua_getfield(L, -1, n.c_str());
+        if (lua_istable(L, -1)) { lua_getfield(L, -1, "x"); ox = (float)lua_tonumber(L, -1); lua_pop(L, 1); lua_getfield(L, -1, "y"); oy = (float)lua_tonumber(L, -1); lua_pop(L, 1); }
+        lua_pop(L, 2);
+    }
+    if (P(L)->ObjectVertices(n, polys) && polys.size() == 1 && polys[0].size() >= 6) {
+        std::vector<float> xy(polys[0].size());
+        for (size_t i = 0; i + 1 < xy.size(); i += 2) { xy[i] = (polys[0][i] - ox) * fx; xy[i + 1] = (polys[0][i + 1] - oy) * fy; }
+        P(L)->ResizeObjectPolygon(n, xy);
+    } else {
+        float r = 0;
+        if (P(L)->ObjectRadiusField(n, r) && r > 0) P(L)->ResizeObjectCircle(n, r * fx);
+    }
+    lua_pushnumber(L, sx * fx); lua_pushnumber(L, sy * fy);
+    return 2;
+}
 // setSpeedCap(name, maxSpeed [, maxVx, maxVy]) / getSpeedCap(name) -> maxSpeed, maxVx, maxVy / clearSpeedCap(name): the object's velocity is brought back under the
 // limits after every physics step (0 or nil: no limit on that one). Only this object; the global setMaxTranslation is not touched.
 int l_setSpeedCap(lua_State* L) { P(L)->SetSpeedCap(S(L, 1), NOpt(L, 2, 0), NOpt(L, 3, 0), NOpt(L, 4, 0)); return 0; }
@@ -4068,8 +4110,99 @@ int l_loadTextFileToString(lua_State* L) {   // 0x419560
     return 1;
 }
 int l_isGameOverlayActive(lua_State* L) { lua_pushboolean(L, 0); return 1; }   // 0x40d450 stub in retail
-int l_retailNoop(lua_State*) { return 0; }   // clearScreen, refreshCurrentLocale, recoverRenderObjects, ...
+int l_retailNoop(lua_State*) { return 0; }
+int l_setOffsetedViewport(lua_State* L) { P(L)->SetViewportOffset((float)luaL_optnumber(L, 1, 0), (float)luaL_optnumber(L, 2, 0)); return 0; }   // clearScreen, refreshCurrentLocale, recoverRenderObjects, ...
+
+// ---- Angry Birds Seasons 6.6.2 (iPhone exe, 0x56dec .. 0x51a78), the natives the older games do not have ----
+int l_setAngleRAD(lua_State* L) { P(L)->SetAngle(N(L, 1)); return 0; }                               // 0x56e5c: the draw state's angle, radians
+int l_setAngleDEG(lua_State* L) { P(L)->SetAngle(N(L, 1) * 0.017453292f); return 0; }                  // 0x56dec: the same, degrees
+// setObjectColor(name, r, g, b, a [, mode]) (0x5182c): colours the object's sprite. mode "colorize" (1), "colorizeAdditive" (3), anything else passes the picture
+// through (0). The colour it had is kept for resetObjectColor (0x519e4), which puts it back.
+struct SavedObjectColor { bool had = false; float r = 1, g = 1, b = 1, a = 1; bool blend = false; int blendV = 0; };
+static std::map<std::string, SavedObjectColor> g_savedObjectColors;
+int l_setObjectColor(lua_State* L) {
+    const std::string n = S(L, 1);
+    if (!P(L)->HasObject(n)) return 0;
+    float r = N(L, 2), g = N(L, 3), b = N(L, 4), a = N(L, 5);
+    const std::string mode = lua_isstring(L, 6) ? lua_tostring(L, 6) : "";
+    if (!g_savedObjectColors.count(n)) {
+        SavedObjectColor s; float x, y, z;
+        s.had = P(L)->GetRenderOverride(n, 1, s.r, s.g, s.b);
+        float al; if (P(L)->GetRenderOverride(n, 0, al, y, z)) s.a = al;
+        float bv; s.blend = P(L)->GetRenderOverride(n, 7, bv, x, y); s.blendV = (int)bv;
+        g_savedObjectColors[n] = s;
+    }
+    if (mode == "colorize" || mode == "colorizeAdditive") {
+        P(L)->SetRenderOverride(n, 1, r, g, b);
+        P(L)->SetRenderOverride(n, 10, 3, a, 0);
+        P(L)->SetRenderOverride(n, 7, mode == "colorizeAdditive" ? 1.0f : 0.0f, 0, 0);
+    } else {
+        P(L)->SetRenderOverride(n, 1, 1, 1, 1);
+        P(L)->SetRenderOverride(n, 10, 3, 1, 0);
+    }
+    return 0;
+}
+int l_resetObjectColor(lua_State* L) {
+    const std::string n = S(L, 1);
+    auto it = g_savedObjectColors.find(n);
+    if (it == g_savedObjectColors.end()) return 0;
+    const SavedObjectColor s = it->second;
+    g_savedObjectColors.erase(it);
+    P(L)->SetRenderOverride(n, 1, s.r, s.g, s.b);
+    P(L)->SetRenderOverride(n, 10, 3, s.a, 0);
+    P(L)->SetRenderOverride(n, 7, s.blend ? (float)s.blendV : 0.0f, 0, 0);
+    return 0;
+}
+int l_useAdditiveBlendingForObject(lua_State* L) {   // 0x55854: the object is drawn with additive blending (or normally again)
+    if (P(L)->HasObject(S(L, 1))) P(L)->SetRenderOverride(S(L, 1), 7, lua_toboolean(L, 2) ? 1.0f : 0.0f, 0, 0);
+    return 0;
+}
+int l_doesFileExist(lua_State* L) {   // 0x665d4: a file of the game's data, or of the saved files
+    std::vector<uint8_t> bytes;
+    std::string path = S(L, 1);
+    bool found = ab::ReadLuaFile(path, bytes);
+    if (!found) { std::string alt = P(L)->ResolveDataFile(path); found = alt != path && ab::ReadLuaFile(alt, bytes); }
+    lua_pushboolean(L, found && !bytes.empty());
+    return 1;
+}
+int l_hasBody(lua_State* L) { lua_pushboolean(L, P(L)->HasObject(S(L, 1))); return 1; }   // 0x558fc: the object has a physics body
+int l_getSystemTimeStamp(lua_State* L) {   // 0x5181e: milliseconds since the machine started (the exe asks sysctl kern.boottime)
+    using namespace std::chrono;
+    lua_pushnumber(L, (double)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    return 1;
+}
+int l_setPhysicsIterations(lua_State* L) {   // 0x51a78: the velocity and position iterations of every step (the same as tuning["solver.velocityIterations"] / ["solver.positionIterations"])
+    lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+    lua_getfield(L, -1, "tuning");
+    if (lua_istable(L, -1)) {
+        lua_pushnumber(L, N(L, 1)); lua_setfield(L, -2, "solver.velocityIterations");
+        lua_pushnumber(L, N(L, 2)); lua_setfield(L, -2, "solver.positionIterations");
+    }
+    lua_pop(L, 2);
+    return 0;
+}
+int l_setPhysicsEnabledNative(lua_State* L) { P(L)->SetPhysicsEnabled(B(L, 1)); return 0; }   // 0x558ec
+int l_setFilterGroup(lua_State* L) { P(L)->SetObjectParameter(S(L, 1), 36, N(L, 2)); return 0; }   // 0x51a30 (the object's +0xf4, the group of every fixture)
 int l_setFriction(lua_State* L) { P(L)->SetObjectFriction(S(L, 1), N(L, 2)); return 0; }
+int l_resizeBox(lua_State* L) { P(L)->ResizeObjectBox(S(L, 1), N(L, 2), N(L, 3)); return 0; }
+// resizePolygon(name, points): the points are {x1, y1, x2, y2 ...} or {{x1, y1}, {x2, y2} ...}
+int l_resizePolygon(lua_State* L) {
+    std::vector<float> xy;
+    if (lua_istable(L, 2)) {
+        const int n = (int)lua_objlen(L, 2);
+        for (int i = 1; i <= n; i++) {
+            lua_rawgeti(L, 2, i);
+            if (lua_istable(L, -1)) {
+                lua_rawgeti(L, -1, 1); lua_rawgeti(L, -2, 2);
+                xy.push_back((float)lua_tonumber(L, -2)); xy.push_back((float)lua_tonumber(L, -1));
+                lua_pop(L, 2);
+            } else xy.push_back((float)lua_tonumber(L, -1));
+            lua_pop(L, 1);
+        }
+    }
+    P(L)->ResizeObjectPolygon(S(L, 1), xy);
+    return 0;
+}
 int l_resizeCircle(lua_State* L) { P(L)->ResizeObjectCircle(S(L, 1), N(L, 2)); return 0; }
 int l_setVisible(lua_State* L) { P(L)->SetObjectAlpha(S(L, 1), lua_toboolean(L, 2) ? 1.0f : 0.0f); return 0; }
 // isVisible(name): Friends 2.0.0 asks whether an object is drawn (setVisible keeps it as the object's alpha); an object without one is visible
@@ -4131,7 +4264,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"requireFile", l_requireFile}, {"loadLuaFileToObject", l_loadLuaFileToObject}, {"loadLuaFile", l_loadLuaFileToObject},   // 2.0.0: the same without an object
         {"loadLevel", l_loadLevel}, {"loadLevelEditor", l_loadLevelEditor}, {"saveLevel", l_saveLevel}, {"saveLevelForReload", l_saveLevelForReload}, {"saveLuaFile", l_saveLuaFile}, {"checkForPersistentFile", l_checkForPersistentFile}, {"loadPersistentFileWrapper", l_loadPersistentFileWrapper},
         {"initializePainter", l_initializePainter}, {"clearCanvas", l_clearCanvas}, {"paintToCanvas", l_paintToCanvas}, {"drawCanvasWithMask", l_drawCanvasWithMask},
-        {"getDominantCanvasColors", l_getDominantCanvasColors}, {"createSpriteFromCanvas", l_createSpriteFromCanvas}, {"loadCanvasSprite", l_loadCanvasSprite}, {"loadPiggyBank", l_loadPiggyBank}, {"createSilhouette", l_createSilhouette}, {"createPolygonSprite", l_createPolygonSprite}, {"createShapeWithHoles", l_createShapeWithHoles}, {"registerHoles", l_registerHoles}, {"predictCollision", l_predictCollision}, {"applySensorForces", l_applySensorForces}, {"getObjectVertices", l_getObjectVertices}, {"decomposePolygon", l_decomposePolygon}, {"objectAndTrackOverlap", l_objectAndTrackOverlap}, {"drawPolygon", l_drawPolygon}, {"shareScreenShot", l_shareScreenShot},
+        {"getDominantCanvasColors", l_getDominantCanvasColors}, {"createSpriteFromCanvas", l_createSpriteFromCanvas}, {"loadCanvasSprite", l_loadCanvasSprite}, {"loadPiggyBank", l_loadPiggyBank}, {"createSilhouette", l_createSilhouette}, {"addOutline", l_addOutline}, {"createPolygonSprite", l_createPolygonSprite}, {"createShapeWithHoles", l_createShapeWithHoles}, {"registerHoles", l_registerHoles}, {"predictCollision", l_predictCollision}, {"applySensorForces", l_applySensorForces}, {"getObjectVertices", l_getObjectVertices}, {"decomposePolygon", l_decomposePolygon}, {"objectAndTrackOverlap", l_objectAndTrackOverlap}, {"drawPolygon", l_drawPolygon}, {"shareScreenShot", l_shareScreenShot},
         {"getRadius", l_getRadius}, {"useAsBackgroundMask", l_useAsBackgroundMask}, {"setGravityEnabled", l_setGravityEnabled}, {"isGravityEnabled", l_isGravityEnabled}, {"getJointList", l_getJointList}, {"toNewTimeFormat", l_toNewTimeFormat}, {"native_sumLuaIntegerTableToString", l_sumLuaIntegerTableToString}, {"native_getUnlockRequestChecksum", l_getUnlockRequestChecksum}, {"captureScreen", l_captureScreen}, {"setMousePosition", l_setMousePosition}, {"removeTemporaryLevel", l_removeTemporaryLevel}, {"createTextInputField", l_createTextInputField}, {"removeTextInputField", l_removeTextInputField}, {"activateTextInputField", l_activateTextInputField}, {"deactivateTextInputField", l_deactivateTextInputField}, {"setThemeTintColour", l_setThemeTintColour}, {"setThemeRectColour", l_setThemeRectColour}, {"setThemeLayerTintColour", l_setThemeLayerTintColour},
         {"getSimulationTrajectoryPoints", l_getSimulationTrajectoryPoints}, {"ClearSimulationTrajectory", l_ClearSimulationTrajectory}, {"drawSimulationTrajectory", l_drawSimulationTrajectory}, {"setAdditionalBirdGravity", l_setAdditionalBirdGravity}, {"setThemeForegroundOffsetY", l_setThemeForegroundOffsetY}, {"setObjectGravity", l_setObjectGravity}, {"setObjectGravityScale", l_setObjectGravityScale}, {"resetObjectGravity", l_resetObjectGravity}, {"getObjectGravity", l_getObjectGravity}, {"setupCompoObject", l_setupCompoObject},
         {"createDirectory", l_createDirectory}, {"checkDirectory", l_checkDirectory}, {"checkForLuaFile", l_checkForLuaFile},
@@ -4157,7 +4290,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"getGravityForceMultiplier", l_getGravityForceMultiplier}, {"setAngularDamping", l_setAngularDamping},
         {"setFixedRotation", l_setFixedRotation}, {"setActive", l_setActive}, {"multiplyVelocity", l_multiplyVelocity}, {"setAsSensor", l_setAsSensor}, {"setSensor", l_setAsSensor}, {"setFilterMask", l_setFilterMask}, {"setFilterCategory", l_setFilterCategory},
         {"getAngularVelocity", l_getAngularVelocity}, {"setSleeping", l_setSleeping},
-        {"getAngle", l_getAngle}, {"getWorldPoint", l_getWorldPoint}, {"setObjectParameter", l_setObjectParameter}, {"setBodyType", l_setBodyType}, {"getBodyType", l_getBodyType}, {"setScale", l_setScale}, {"setRenderScale", l_setRenderScale}, {"getRenderScale", l_getRenderScale}, {"getScale", l_getScale}, {"setSpeedCap", l_setSpeedCap}, {"getSpeedCap", l_getSpeedCap}, {"clearSpeedCap", l_clearSpeedCap}, {"getTouchingObjects", l_getTouchingObjects}, {"rayCast", l_rayCast}, {"fileExists", l_fileExists},
+        {"getAngle", l_getAngle}, {"getWorldPoint", l_getWorldPoint}, {"setObjectParameter", l_setObjectParameter}, {"setBodyType", l_setBodyType}, {"getBodyType", l_getBodyType}, {"setScale", l_setScale}, {"setRenderScale", l_setRenderScale}, {"getRenderScale", l_getRenderScale}, {"getScale", l_getScale}, {"scaleObject", l_scaleObject}, {"setSpeedCap", l_setSpeedCap}, {"getSpeedCap", l_getSpeedCap}, {"clearSpeedCap", l_clearSpeedCap}, {"getTouchingObjects", l_getTouchingObjects}, {"rayCast", l_rayCast}, {"fileExists", l_fileExists},
         {"setPhysicsSimulationScale", l_setPhysicsSimulationScale}, {"setPhysicsEnabled", l_setPhysicsEnabled}, {"setThemeOffsetY", l_setThemeOffsetY}, {"setStartingCameraValue", l_setStartingCameraValue},
         {"isPhysicsEnabled", l_isPhysicsEnabled}, {"setLevelLimits", l_setLevelLimits},
         {"setTopLeft", l_setTopLeft}, {"getCamera", l_getCamera}, {"getThemeLayers", l_getThemeLayers}, {"getAimingAidPoints", l_getAimingAidPoints}, {"getBackgroundSprites", l_getBackgroundSprites}, {"getForegroundSprites", l_getForegroundSprites}, {"setBackgroundSprite", l_setBackgroundSprite}, {"setForegroundSprite", l_setForegroundSprite}, {"clearSpriteChanges", l_clearSpriteChanges}, {"getTrailSprites", l_getTrailSprites}, {"setTrailSprite", l_setTrailSprite}, {"setThemeLayer", l_setThemeLayer}, {"setWorldScale", l_setWorldScale}, {"setMaxWorldScale", l_setMaxWorldScale}, {"resetMouseWheelScale", l_resetMouseWheelScale},
@@ -4165,7 +4298,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"setRenderState", l_setRenderState}, {"drawRect", l_drawRect}, {"drawLine2D", l_drawLine2D},
         {"drawTexturedRect", l_nothing}, {"drawSome", l_nothing},
         {"drawGameNative", l_drawGameNative}, {"drawBackgroundNative", l_drawBackgroundNative},
-        {"drawForegroundNative", l_drawForegroundNative}, {"drawParticlesFiltered", l_drawParticlesFiltered}, {"readDataFile", l_readDataFile}, {"listDataFolder", l_listDataFolder}, {"setObjectDensity", l_setObjectDensity}, {"setDensity", l_setObjectDensity}, {"setFriction", l_setFriction}, {"resizeCircle", l_resizeCircle}, {"setVisible", l_setVisible}, {"isVisible", l_isVisible}, {"inheritTeleportation", l_retailNoop}, {"setRestitution", l_setRestitution}, {"handleJointLimits", l_handleJointLimits}, {"getFullScreenWidth", l_getFullScreenWidth}, {"getFullScreenHeight", l_getFullScreenHeight}, {"performBitwiseOr", l_performBitwiseOr}, {"setWaterForceMultiplier", l_setWaterForceMultiplier}, {"getWaterForceMultiplier", l_getWaterForceMultiplier}, {"setBirdWaterDrag", l_setBirdWaterDrag}, {"setObjectWaterDrag", l_setObjectWaterDrag}, {"fileExistsInAppData", l_fileExistsInAppData}, {"loadTextFileToString", l_loadTextFileToString}, {"isGameOverlayActive", l_isGameOverlayActive}, {"clearScreen", l_retailNoop}, {"isEditing", l_false}, {"setRollingSound", l_retailNoop}, {"setRovioShelfAllowed", l_retailNoop}, {"setChannelCountLimit", l_retailNoop}, {"setOffsetedViewport", l_retailNoop}, {"refreshCurrentLocale", l_retailNoop}, {"recoverRenderObjects", l_retailNoop}, {"drawParticlesNative", l_drawParticlesNative}, {"drawMenuParticlesInAdvance", l_drawMenuParticlesInAdvance},
+        {"drawForegroundNative", l_drawForegroundNative}, {"drawParticlesFiltered", l_drawParticlesFiltered}, {"readDataFile", l_readDataFile}, {"listDataFolder", l_listDataFolder}, {"setObjectDensity", l_setObjectDensity}, {"setDensity", l_setObjectDensity}, {"setAngleRAD", l_setAngleRAD}, {"setAngleDEG", l_setAngleDEG}, {"setObjectColor", l_setObjectColor}, {"resetObjectColor", l_resetObjectColor}, {"useAdditiveBlendingForObject", l_useAdditiveBlendingForObject}, {"doesFileExist", l_doesFileExist}, {"hasBody", l_hasBody}, {"getSystemTimeStamp", l_getSystemTimeStamp}, {"setPhysicsIterations", l_setPhysicsIterations}, {"setPhysicsEnabledNative", l_setPhysicsEnabledNative}, {"setFilterGroup", l_setFilterGroup}, {"setFriction", l_setFriction}, {"resizeCircle", l_resizeCircle}, {"resizeBox", l_resizeBox}, {"resizePolygon", l_resizePolygon}, {"setVisible", l_setVisible}, {"isVisible", l_isVisible}, {"inheritTeleportation", l_retailNoop}, {"setRestitution", l_setRestitution}, {"handleJointLimits", l_handleJointLimits}, {"getFullScreenWidth", l_getFullScreenWidth}, {"getFullScreenHeight", l_getFullScreenHeight}, {"performBitwiseOr", l_performBitwiseOr}, {"setWaterForceMultiplier", l_setWaterForceMultiplier}, {"getWaterForceMultiplier", l_getWaterForceMultiplier}, {"setBirdWaterDrag", l_setBirdWaterDrag}, {"setObjectWaterDrag", l_setObjectWaterDrag}, {"fileExistsInAppData", l_fileExistsInAppData}, {"loadTextFileToString", l_loadTextFileToString}, {"isGameOverlayActive", l_isGameOverlayActive}, {"clearScreen", l_retailNoop}, {"isEditing", l_false}, {"setRollingSound", l_retailNoop}, {"setRovioShelfAllowed", l_retailNoop}, {"setChannelCountLimit", l_retailNoop}, {"setOffsetedViewport", l_setOffsetedViewport}, {"refreshCurrentLocale", l_retailNoop}, {"recoverRenderObjects", l_retailNoop}, {"drawParticlesNative", l_drawParticlesNative}, {"drawMenuParticlesInAdvance", l_drawMenuParticlesInAdvance},
         {"setSprite", l_setSprite}, {"setMaterial", l_setMaterial}, {"setTexture", l_setTexture}, {"httpGet", l_httpGet}, {"httpGetAsync", l_httpGetAsync}, {"httpPoll", l_httpPoll}, {"listTuning", l_listTuning}, {"getTuning", l_getTuning}, {"isNetworkConnected", l_isNetworkConnected}, {"playLevelText", l_playLevelText}, {"setTheme", l_setTheme},
         {"clipText", l_clipText},
         {"startNewTrajectory", l_startNewTrajectory}, {"addToTrajectory", l_addToTrajectory},

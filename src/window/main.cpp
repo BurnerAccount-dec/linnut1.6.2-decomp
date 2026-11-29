@@ -34,6 +34,7 @@ extern "C" {
 }
 
 #include "engine/game_platform.h"
+#include "lua/aes.h"
 #include "lua/dec_folder.h"
 #include "engine/apk_extract.h"
 #include "engine/level_writer.h"
@@ -562,6 +563,18 @@ static int GameMain(int argc, char** argv) {
         }
         ab::UseDecFolder(data, decFolder);
         std::printf("dec: reading scripts and levels from %s first\n", decFolder.c_str());
+    } else {
+        // (4.6) no flag needed: a "mods" folder beside the game's data folder (mods\scripts\gamelogic.lua replaces data\scripts\gamelogic.lua) is read first
+        // whenever it exists. Fill it once with --decrypt <game folder>\mods (or copy single files in as plain text), edit the copies, start as usual.
+        std::string d = data;
+        while (!d.empty() && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+        size_t cut = d.find_last_of("/\\");
+        std::string mods = (cut == std::string::npos ? std::string() : d.substr(0, cut + 1)) + "mods";
+        const std::string root = !ab::ListFolder(mods).empty() ? mods : std::string();
+        if (!root.empty()) {
+            ab::UseDecFolder(data, root);
+            std::printf("mods: reading scripts and levels from %s first (delete or rename the folder to play the game's own)\n", root.c_str());
+        }
     }
 
     // config.lua: --config, else the folder that holds the data folder (where the original exe sits), else the working folder
@@ -650,6 +663,48 @@ static int GameMain(int argc, char** argv) {
     cfg.screenHeight = (float)ph;
     GamePlatform platform(data);
     platform.extraScriptFiles = extraLua;
+    {   // (4.6) config.lua can take over what the exe loads, with no other file: loadScripts = { "data/scripts/my_mod.lua", ... } are loaded at every start once
+        // the game's own scripts are up, in order (like a .lua file dragged onto the exe); replaceFiles = { ["scripts/gamelogic.lua"] = "mods/gamelogic.lua" } makes
+        // every read of a file whose path ends that way read the other file instead (scripts, levels, anything ReadLuaFile opens). Paths are from the game's folder.
+        std::string folder = configPath;
+        size_t cut = folder.find_last_of("/\\");
+        folder = cut == std::string::npos ? std::string() : folder.substr(0, cut + 1);
+        const std::string autoload = configPath;
+        if (FILE* af = std::fopen(autoload.c_str(), "rb")) {
+            std::fclose(af);
+            lua_State* A = luaL_newstate();
+            if (luaL_loadfile(A, autoload.c_str()) == 0 && lua_pcall(A, 0, 0, 0) == 0) {
+                lua_getglobal(A, "replaceFiles");
+                if (lua_istable(A, -1)) {
+                    std::vector<std::pair<std::string, std::string>> list;
+                    for (lua_pushnil(A); lua_next(A, -2); lua_pop(A, 1)) {
+                        if (lua_type(A, -2) != LUA_TSTRING || lua_type(A, -1) != LUA_TSTRING) continue;
+                        std::string key = lua_tostring(A, -2), to = lua_tostring(A, -1);
+                        for (char& c : key) if (c == '\\') c = '/';
+                        const bool abs = (!to.empty() && (to[0] == '/' || to[0] == '\\')) || (to.size() > 1 && to[1] == ':');
+                        list.push_back({key, abs ? to : folder + to});
+                        std::printf("replaceFiles: %s -> %s\n", key.c_str(), list.back().second.c_str());
+                    }
+                    ab::SetFileReplacements(list);
+                }
+                lua_pop(A, 1);
+                lua_getglobal(A, "loadScripts");
+                if (lua_istable(A, -1)) {
+                    for (int i = 1; ; i++) {
+                        lua_rawgeti(A, -1, i);
+                        if (!lua_isstring(A, -1)) { lua_pop(A, 1); break; }
+                        std::string p = lua_tostring(A, -1);
+                        lua_pop(A, 1);
+                        const bool absolute = (!p.empty() && (p[0] == '/' || p[0] == '\\')) || (p.size() > 1 && p[1] == ':');
+                        const std::string path = absolute ? p : folder + p;
+                        if (FILE* sf = std::fopen(path.c_str(), "rb")) { std::fclose(sf); platform.extraScriptFiles.push_back(path); std::printf("loadScripts: %s\n", path.c_str()); }
+                        else std::printf("loadScripts: %s not found\n", path.c_str());
+                    }
+                }
+            }
+            lua_close(A);
+        }
+    }
     platform.floatingScoreFont = wc.floatingScoreFont;
     // playVideo and openURL: the system opens the file or address (the default video player, the browser)
     platform.openExternal = [](const std::string& target) {

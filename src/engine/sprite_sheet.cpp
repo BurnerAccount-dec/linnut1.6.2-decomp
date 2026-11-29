@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "lua/aes.h"
+#include "lua/sevenzip.h"
 
 namespace ab {
 
@@ -104,11 +105,76 @@ bool ReadJson(const std::string& file, JVal& out, std::string* error) {
 int Round(double v) { return (int)std::floor(v + 0.5); }
 }  // namespace
 
+namespace {
+std::map<std::string, Image>& StreamAtlases() { static std::map<std::string, Image> m; return m; }
+std::string ReadWhole(const std::string& file, std::vector<uint8_t>& bytes) {
+    FILE* f = fopen(file.c_str(), "rb");
+    if (!f) return "cannot open " + file;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) bytes.insert(bytes.end(), buf, buf + n);
+    fclose(f);
+    return std::string();
+}
+// Puts the sprite records of a stream sheet on one atlas: the record's pixels start at its extruded corner (frame x/y minus the extrude).
+void BuildStreamAtlas(const JVal& root, const std::string& dir, const std::string& imageName) {
+    const JVal* meta = root.Get("meta");
+    const JVal* frames = root.Get("frames");
+    if (!meta || !frames) return;
+    int aw = 0, ah = 0;
+    if (const JVal* sz = meta->Get("size")) { aw = Round(sz->Number("w", 0)); ah = Round(sz->Number("h", 0)); }
+    if (aw <= 0 || ah <= 0) return;
+    std::vector<uint8_t> raw;
+    if (!ReadWhole(dir + "/" + imageName + ".7z", raw).empty()) {
+        raw.clear();
+        if (!ReadWhole(dir + "/" + imageName, raw).empty()) return;
+    }
+    std::vector<uint8_t> data;
+    if (raw.size() > 6 && raw[0] == '7' && raw[1] == 'z') { if (!SevenZipExtractFirst(raw, data)) return; }
+    else data = raw;
+    const std::string format = meta->String("format");
+    Image img;
+    img.width = aw; img.height = ah;
+    img.rgba.assign((size_t)aw * ah * 4, 0);
+    for (const JVal& f : frames->arr) {
+        const JVal* st = f.Get("stream");
+        const JVal* fr = f.Get("frame");
+        if (!st || !fr) continue;
+        int w = Round(st->Number("width", 0)), h = Round(st->Number("height", 0));
+        size_t pos = (size_t)st->Number("position", 0) + 40, len = (size_t)st->Number("length", 0);
+        int ex0 = 0, ey0 = 0;
+        if (const JVal* ex = f.Get("extrude")) if (ex->kind == JVal::Arr && ex->arr.size() >= 2) { ex0 = Round(ex->arr[0].num); ey0 = Round(ex->arr[1].num); }
+        if (w <= 0 || h <= 0 || pos + len > data.size() || len < (size_t)w * h * 2) continue;
+        const int bpp = (int)(len / ((size_t)w * h));
+        const int ox = Round(fr->Number("x", 0)) - ex0, oy = Round(fr->Number("y", 0)) - ey0;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            const int X = ox + x, Y = oy + y;
+            if (X < 0 || Y < 0 || X >= aw || Y >= ah) continue;
+            const uint8_t* s = &data[pos + ((size_t)y * w + x) * bpp];
+            uint8_t* d = &img.rgba[((size_t)Y * aw + X) * 4];
+            if (bpp >= 4) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; }
+            else {
+                const unsigned v = s[0] | (s[1] << 8);
+                if (format == "RGB565") { d[0] = (uint8_t)(((v >> 11) & 31) * 255 / 31); d[1] = (uint8_t)(((v >> 5) & 63) * 255 / 63); d[2] = (uint8_t)((v & 31) * 255 / 31); d[3] = 255; }
+                else { d[0] = (uint8_t)(((v >> 12) & 15) * 17); d[1] = (uint8_t)(((v >> 8) & 15) * 17); d[2] = (uint8_t)(((v >> 4) & 15) * 17); d[3] = (uint8_t)((v & 15) * 17); }   // RGBA4444
+            }
+        }
+    }
+    StreamAtlases()[dir + "/" + imageName] = std::move(img);
+}
+}  // namespace
+
+const Image* StreamAtlas(const std::string& path) { auto it = StreamAtlases().find(path); return it == StreamAtlases().end() ? nullptr : &it->second; }
+
 bool ParseSheetJson(const std::string& file, SpriteSheet& out, std::string* error) {
     JVal root;
     if (!ReadJson(file, root, error)) return false;
     const JVal* meta = root.Get("meta");
     out.image = meta ? meta->String("image") : std::string();
+    if (out.image.size() > 7 && out.image.compare(out.image.size() - 7, 7, ".stream") == 0) {
+        size_t sl = file.find_last_of("/\\");
+        BuildStreamAtlas(root, sl == std::string::npos ? std::string(".") : file.substr(0, sl), out.image);
+    }
     const JVal* frames = root.Get("frames");
     if (!frames || frames->kind != JVal::Arr) { if (error) *error = "no frames in " + file; return false; }
     for (const JVal& f : frames->arr) {

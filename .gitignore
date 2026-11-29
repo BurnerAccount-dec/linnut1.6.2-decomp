@@ -9,3 +9,7 @@
 /copy
 *.zip
 /release-notes.md
+# working folders and logs, not part of the engine
+/* outputs/
+/shots/
+/ab_log.txt

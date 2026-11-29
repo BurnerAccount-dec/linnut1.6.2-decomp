@@ -106,7 +106,7 @@ do
 
 	local function endSlowMotion()
 		if savedSpeed ~= nil then
-			physicsSpeedFactor = savedSpeed ~= 1 and savedSpeed or nil
+			physicsSpeedFactor = savedSpeed   -- (4.6) 1, not nil (see 10_stella_abilities.lua, setMult)
 			savedSpeed = nil
 		end
 		beam = nil

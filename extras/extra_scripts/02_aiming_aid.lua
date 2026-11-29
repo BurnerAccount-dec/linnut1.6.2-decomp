@@ -16,6 +16,9 @@ aimingAid = {
 	silhouette = true,       -- the dots are silhouettes of the selected bird's current sprite in its main colour (the old dots are commented out below)
 	silhouetteScale = 0.4,   -- size of those silhouettes compared with the bird
 	silhouetteAlpha = 0.65,   -- 35% see-through
+	outlineWidth = 4,        -- (4.6) a dark outline this many pixels wide (of the bird's own sprite, before silhouetteScale) round each silhouette (addOutline); 0: none
+	outlineColor = { 0, 0, 0 },
+	outlineMode = "outside",  -- (4.6) "outside": the outline only goes round the shape; "behind": a fattened copy under the dot, which also fills its see-through pixels
 }
 
 -- the length the rubber band can be pulled to: a function in 1.6.x, the variable shootMaxLength in 1.3.5 and the Free iPhone version
@@ -51,6 +54,8 @@ drawGame = function(...)
 					local silhouette = "AIMSIL_" .. birdSprite
 					if spriteExists(silhouette) or createSilhouette(silhouette, birdSprite, -1, 0, 0, a.silhouetteAlpha) then
 						sprite, scale = silhouette, a.silhouetteScale
+						local outlined = silhouette .. "_OUTLINED_" .. (a.outlineMode or "outside")   -- (4.6) the silhouette with an outline round it
+						if (a.outlineWidth or 0) > 0 and _G.type(addOutline) == "function" and (spriteExists(outlined) or addOutline(outlined, silhouette, a.outlineWidth, a.outlineColor[1], a.outlineColor[2], a.outlineColor[3], a.silhouetteAlpha, a.outlineMode or "outside")) then sprite = outlined end
 					end
 				end
 				if sprite == nil then sprite, scale = "TRAIL_WHITE_1", a.scale end   -- the bird has no sprite to copy

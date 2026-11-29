@@ -104,7 +104,23 @@ try {
     if (!(db.nextLevel > 1100)) db.nextLevel = 1100;
     for (const l of Object.values(db.levels)) if (l.data && !l.screenShot) { l.screenShot = thumbnail.render(l.data) || ""; changed++; }   // any level that has no picture yet
     if (changed) { console.log("Poached Eggs / thumbnails updated (" + changed + ")"); save(); }
-} catch (e) { console.log("seeding problem: " + e.message); }
+} catch (e) {
+    // (4.6) without poached-eggs.json (it holds the game's own levels, so it is not shipped) there is still a level of the day: one small starter level
+    if (e.code === "ENOENT") console.log("No poached-eggs.json next to server.js: starting with one small level (see README.txt to add the 63 Poached Eggs levels)");
+    else console.log("seeding problem: " + e.message);
+    if (!Object.values(db.levels).some((l) => l.data && l.published !== false)) {
+        const xml = '<Level id="Starter" background="ThemeHills" LevelExtension="2" scoreSilver="10000" scoreGold="20000" AutoCamera="True">\n' +
+            '  <Cameras>\n     <Camera id = "Slingshot" leftBorder = "-8.62" topBorder = "12.5" rightBorder = "54.7" bottomBorder = "52.5"></Camera>\n' +
+            '     <Camera id = "Castle" leftBorder = "17.78" topBorder = "15.25" rightBorder = "97.65561" bottomBorder = "65.25"></Camera>\n  </Cameras>\n' +
+            '<Slingshot x = "27.78" y = "42.89753">\n    <Birds>\n        <Bird id = "BIRD_RED" x = "24.92" y = "49.05753"></Bird>\n        <Bird id = "BIRD_RED" x = "39.82215" y = "49.01229"></Bird>\n    </Birds>\n</Slingshot>\n' +
+            '    <Item id = "PIG_BASIC_SMALL" x = "80.21853" y = "46.5636" rotation = "0"></Item>\n' +
+            '    <Item id = "WOOD_BLOCK_4X1" x = "79.98958" y = "48.9" rotation = "0"></Item>\n</Level>';
+        db.levels.L1001 = { key: "L1001", user: "Rovio", name: "Starter", data: Buffer.from(xml).toString("base64"), published: true, plays: 0, likes: 0, silver: 0, gold: 0, cost: 0, screenShot: "" };
+        try { db.levels.L1001.screenShot = thumbnail.render(db.levels.L1001.data) || ""; } catch (e2) { /* no picture */ }
+        if (!(db.nextLevel > 1100)) db.nextLevel = 1100;
+        save();
+    }
+}
 
 const commands = {
     login(p) {
@@ -126,6 +142,7 @@ const commands = {
         } else if (!String(u.pass).startsWith("s1$")) u.pass = hashPass(pw);          // an account made before passwords were hashed
         const token = crypto.randomBytes(12).toString("hex");
         db.tokens[token] = name;
+        db.lastLogin = name;                                          // a game that names no player (Friends from an .apk) is given this account
         note(name, "logged in");
         save();
         return { token, username: name };
@@ -317,8 +334,9 @@ function classicRoutes(req, res, url, body) {
     if (url.pathname === "/classic/account") {          // (4.2) Angry Birds Friends' "Log in with Facebook" looks for the player's Social account: /classic/account?player=Name, answered "ok <tab> found <tab> coins" or "ok <tab> none"
         const name = String(url.searchParams.get("player") || "").replace(/[^\w .-]/g, "").slice(0, 24);
         if (tooMany(callerIp, "account", 120)) return send(429, "text/plain", "too many requests"); countTry(callerIp, "account");
-        const u = name ? db.users[name] : null;
-        return send(200, "text/plain", u ? "ok\tfound\t" + (u.coin | 0) + "\n" : "ok\tnone\t0\n");
+        const names = Object.keys(db.users);
+        const u = name ? db.users[name] : (db.users[db.lastLogin] || (names.length === 1 ? db.users[names[0]] : null));      // without a name: the account that logged in last
+        return send(200, "text/plain", u ? "ok\tfound\t" + (u.coin | 0) + "\t" + u.name + "\n" : "ok\tnone\t0\n");
     }
     if (url.pathname === "/classic/levels.txt") {       // for the engine's "Social levels" list: one level a line, key, name, user and plays with tabs between
         const clean = (v) => String(v).replace(/[\t\r\n]+/g, " ");

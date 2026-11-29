@@ -101,6 +101,9 @@ Two editors exist. The **classic editor** is Rovio's own (the 1.6.2 editor, whic
 | Ctrl + Shift + Space | Show the debug cameras (needs the game's `g_camerasList`; ignored in games without it) |
 | **Shift + G / Ctrl + G / Shift + Ctrl + G** | **New in 3.1:** world gravity +1 / -1 / back to 20; saved in the level as `worldGravity` |
 | Escape | Close the joint window; else leave the editor |
+| 8 / 7 (Shift: all the way) | The selected objects one step in front / behind (4.6) |
+| 0 / 9 | The selected objects 10 % bigger / smaller, picture and body (4.6) |
+| Shift + 0 | The selected objects' collision on / off (4.6) |
 
 **Space editor (Angry Birds Space and Star Wars, F2 in a level)**
 
@@ -213,7 +216,7 @@ When you report a problem, the last 40 lines of this output plus the name of the
 
 ## Episodes file (Angry Birds 1.6.2 and 1.6.3.1)
 
-Before 2.0.0 the episodes of the menu are written out in `gamelogic.lua`; from 2.0.0 on they are one table in `episodes.lua`. The engine's `extras/extra_scripts.lua` (version 19 or newer, which Classic 1.6.2 loads by itself) reads an `episodes.lua` from the same folder as `gamelogic.lua` and builds the old menu from it. Copy `extras/extra_scripts.lua` and `extras/episodes.lua` into the game's `data/scripts` folder, then edit `episodes.lua`:
+Before 2.0.0 the episodes of the menu are written out in `gamelogic.lua`; from 2.0.0 on they are one table in `episodes.lua`. The engine's `extras/extra_scripts.lua` (version 19 or newer, which Classic 1.6.2 loads by itself) reads an `episodes.lua` from the same folder as `gamelogic.lua` and builds the old menu from it. Copy `extras/extra_scripts.lua` and the `extras/extra_scripts` folder (which holds `episodes.lua`) into the game's `data/scripts` folder, then edit `extra_scripts/episodes.lua` (a copy left next to `gamelogic.lua` is still read):
 
 - The menu has six episode pages: episode 1 holds worlds 1 to 3, episode 2 worlds 4 and 5, episodes 3 to 5 three worlds each, episode 6 worlds 15 to 17.
 - `episodes[n].worlds` lists the worlds of episode n, in order: `{ folder = "pack1", levels = { "Level1", "Level57" } }`. `folder` is the folder under `data/levels/` the level files are read from (a folder of your own works), `levels` the file names without `.lua`. A world may hold fewer levels than its page: the other places stay empty.
@@ -223,6 +226,26 @@ Before 2.0.0 the episodes of the menu are written out in `gamelogic.lua`; from 2
 
 ### Seasons 2.3.0 and before
 
-For an `.apk` or `.ipa`, put `episodes.lua` next to the `extra_scripts.lua` that is dragged onto the engine with the game (4.1); `style = "popup"` does nothing there. `style = "popup"` draws the episode screen with the pop-up boxes of the mobile versions (names as text, four episodes and the Golden Eggs) instead of picture tiles; the boxes grow under the cursor. `episodes[n] = { name = "2. My Pack" }` sets the title of a box. `tile` and `order` only apply to picture tiles.
+For an `.apk` or `.ipa`, put `episodes.lua` in the `extra_scripts` folder beside the `extra_scripts.lua` that is dragged onto the engine with the game (4.1); `style = "popup"` does nothing there. `style = "popup"` draws the episode screen with the pop-up boxes of the mobile versions (names as text, four episodes and the Golden Eggs) instead of picture tiles; the boxes grow under the cursor. `episodes[n] = { name = "2. My Pack" }` sets the title of a box. `tile` and `order` only apply to picture tiles.
 
-Seasons keeps its worlds as packs (`pack1` to `pack15`, listed in the comments of `extras/episodes.lua`) and builds the season and episode pages from them. The engine reads `episodes.lua` from the folder of `gamelogic.lua` by itself (no extra script needed) and `episodes.packs = { pack2 = { "LevelX_39", "LevelV_3" } }` makes a pack hold exactly those levels, in that order. The level files are read from that pack's folder in `data/levels/`. Only the pack lists are changed in Seasons; the order and pictures of the season and episode buttons are the game's own.
+Seasons keeps its worlds as packs (`pack1` to `pack15`, listed in the comments of `extras/extra_scripts/episodes.lua`) and builds the season and episode pages from them. The engine reads `episodes.lua` from the folder of `gamelogic.lua` by itself (no extra script needed) and `episodes.packs = { pack2 = { "LevelX_39", "LevelV_3" } }` makes a pack hold exactly those levels, in that order. The level files are read from that pack's folder in `data/levels/`. Only the pack lists are changed in Seasons; the order and pictures of the season and episode buttons are the game's own.
+
+## Taking over what the exe loads (4.6)
+
+The game's own `config.lua` can list scripts to load and files to swap; no other file is needed.
+
+```lua
+loadScripts = {                     -- loaded at every start once gamelogic.lua and the rest are up, in this order
+	"data/scripts/my_mod.lua",
+}
+replaceFiles = {                    -- any file the exe reads whose path ends like the key is read from the other file instead
+	["scripts/gamelogic.lua"] = "mods/my_gamelogic.lua",
+	["levels/pack1/Level1.lua"] = "mods/my_level.lua",
+}
+```
+
+Paths are from the game's folder (the one that holds `config.lua`); full paths work too. A missing file is reported in the console. A script can also step into every later read with `engine.on("readFile", function(path, text) ... end)`: return new text to replace the file (the next handler sees it), `false` to make the file missing, or nothing to leave it. See docs/SCRIPTING.md.
+
+## Replacing the game's own scripts: the `mods` folder (4.6)
+
+A folder called `mods` next to the game's `data` folder is read before `data` whenever it exists: `mods\scripts\gamelogic.lua` is used instead of `data\scripts\gamelogic.lua`, `mods\levels\pack1\Level1.lua` instead of the level, and so on. Files must be plain text. To get plain copies of everything, run the engine once with `--decrypt <game folder>\mods` (Java and `tools\unluac.jar` are needed for compiled scripts), edit what you want, delete the rest, and start the game as usual. Rename or delete the `mods` folder to play the game's own scripts again. `--use-dec` still works as before.

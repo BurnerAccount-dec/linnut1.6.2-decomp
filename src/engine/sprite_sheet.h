@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "engine/png_decoder.h"
+
 namespace ab {
 
 struct Sprite {
@@ -39,6 +41,11 @@ struct CompoSprite {
 
 // Parses a *_composprites.dat file image.
 bool ParseCompoSpriteSet(const std::vector<uint8_t>& bytes, std::vector<CompoSprite>& out, std::string* error);
+
+// v4.6: Seasons 6.6.2 keeps its sheets as pixel streams (NAME.stream.7z beside NAME.sheet.json): an LZMA 7z holding one record per
+// sprite (40 byte header, then the pixels with their extruded border). Loading the sheet's json builds the atlas; this returns it
+// for the path "<folder>/<meta image>" (nullptr when that file is not a stream sheet).
+const Image* StreamAtlas(const std::string& path);
 
 // Parses a .dat file image. Returns false (with a reason in *error) if it is malformed.
 bool ParseSpriteSheet(const std::vector<uint8_t>& bytes, SpriteSheet& out, std::string* error);

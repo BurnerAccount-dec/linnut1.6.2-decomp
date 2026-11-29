@@ -40,6 +40,8 @@ struct ContactObject {
     float defence = 0;
     std::string material;             // objects.world[name].material
     bool useLegacyCollisionPath = false;
+    bool exe40 = false;                     // Classic 4.0 / Seasons 4.x handler (0x42c980)
+    bool isStatic = false, ignoreGroundDamage = false, ignoreAllDamage = false, noCollisionDamage = false;
     // For a bird: the set named by objects.world[bird].damageFactors, looked up in
     // blockTable.damageFactors. May be null (all multipliers 1).
     const DamageFactorSet* damageFactors = nullptr;

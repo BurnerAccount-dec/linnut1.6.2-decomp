@@ -5,3 +5,6 @@
 /social-data.json
 /social-data.json.bak
 /poached-eggs.json
+# pictures cut from the game for the level browser
+/www/v1/img/
+/www/META-INF/

@@ -128,6 +128,16 @@ endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
 exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd
+^C:\USERS\HUGOFRITZ\DOWNLOADS\ENGINE\BUILD\CMAKEFILES\4B833BA4255D54C1B7265E6DC7DD62A4\SEASONS6_NATIVES_LUA.CPP.RULE
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -DINPUT=C:/Users/Hugofritz/Downloads/engine/src/lua/seasons6_natives.lua -DSYMBOL=kSeasons6NativesLua -DOUTPUT=C:/Users/Hugofritz/Downloads/engine/build/generated/seasons6_natives_lua.cpp -P C:/Users/Hugofritz/Downloads/engine/cmake/embed_lua.cmake
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
 ^C:\USERS\HUGOFRITZ\DOWNLOADS\ENGINE\BUILD\CMAKEFILES\4B833BA4255D54C1B7265E6DC7DD62A4\ACHIEVEMENTS_PAGE_LUA.CPP.RULE
 setlocal
 "C:\Program Files\CMake\bin\cmake.exe" -DINPUT=C:/Users/Hugofritz/Downloads/engine/src/lua/achievements_page.lua -DSYMBOL=kAchievementsPageLua -DOUTPUT=C:/Users/Hugofritz/Downloads/engine/build/generated/achievements_page_lua.cpp -P C:/Users/Hugofritz/Downloads/engine/cmake/embed_lua.cmake

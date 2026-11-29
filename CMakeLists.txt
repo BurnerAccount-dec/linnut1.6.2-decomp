@@ -83,11 +83,12 @@ embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/joint_page.lua kJointPageLua 
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/friends_server.lua kFriendsServerLua ${CMAKE_CURRENT_BINARY_DIR}/generated/friends_server_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/friends2_natives.lua kFriends2NativesLua ${CMAKE_CURRENT_BINARY_DIR}/generated/friends2_natives_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/stella_natives.lua kStellaNativesLua ${CMAKE_CURRENT_BINARY_DIR}/generated/stella_natives_lua.cpp)
+embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/seasons6_natives.lua kSeasons6NativesLua ${CMAKE_CURRENT_BINARY_DIR}/generated/seasons6_natives_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/achievements_page.lua kAchievementsPageLua ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/coins_language.lua kCoinsLanguageLua ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/piggybank.png kPiggyBankPng ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp)
 
-add_library(ab_lua src/lua/save_states.cpp src/lua/aes.cpp src/lua/sevenzip.cpp src/lua/dec_folder.cpp src/lua/lua_api.cpp src/lua/script_host.cpp src/lua/lua_frame_host.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_classic_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/hatchery_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_editor_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/motion_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/compo_image_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/invisible_button_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/overlay_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends_server_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends2_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/stella_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/item_lua.cpp)
+add_library(ab_lua src/lua/save_states.cpp src/lua/aes.cpp src/lua/sevenzip.cpp src/lua/dec_folder.cpp src/lua/lua_api.cpp src/lua/script_host.cpp src/lua/lua_frame_host.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_classic_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/hatchery_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_editor_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/motion_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/compo_image_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/invisible_button_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/overlay_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends_server_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends2_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/stella_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/seasons6_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/item_lua.cpp)
 target_include_directories(ab_lua PUBLIC src)
 target_link_libraries(ab_lua PUBLIC lua51 ab_game)
 if(WIN32)
@@ -123,7 +124,7 @@ add_executable(ab_alpha_tests tests/alpha_test.cpp)
 target_link_libraries(ab_alpha_tests ab_engine)
 add_test(NAME alpha COMMAND ab_alpha_tests)
 
-add_executable(ab_render_test tests/render_test.cpp)
+add_executable(ab_render_test tests/render_test.cpp src/engine/input.cpp)
 target_link_libraries(ab_render_test ab_engine)
 
 # The window: SDL2 + OpenGL 1.x. SDL2 is taken from the system if CMake finds it, otherwise it is

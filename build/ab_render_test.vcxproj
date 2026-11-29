@@ -373,6 +373,7 @@ if %errorlevel% neq 0 goto :VCEnd</Command>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="C:\Users\Hugofritz\Downloads\engine\tests\render_test.cpp" />
+    <ClCompile Include="C:\Users\Hugofritz\Downloads\engine\src\engine\input.cpp" />
   </ItemGroup>
   <ItemGroup />
   <ItemGroup>

@@ -55,9 +55,18 @@ ContactResult ResolveContact(const ContactObject& a, const ContactObject& b) {
         if (a.damageFactors) forceB *= Lookup(a.damageFactors->damageMultiplier, b.material, 1.0f);
         if (g_damageHook) { forceA = g_damageHook(b.name, a.name, force, forceA); forceB = g_damageHook(a.name, b.name, force, forceB); }
 
-        bool okA, okB;
-        float total = HitBlock(a, forceA, okA, r);
-        total += HitBlock(b, forceB, okB, r);
+        bool okA = false, okB = false;
+        bool hitA = true, hitB = true;
+        if (a.exe40) {       // exe 0x42cb1a: ground contacts of ignoreGroundDamage blocks, ignoreAllDamage and noCollisionDamage
+            const bool ground = a.isStatic || b.isStatic || a.material == "ground" || b.material == "ground";
+            if (ground && (a.ignoreGroundDamage || b.ignoreGroundDamage)) hitA = hitB = false;
+            else {
+                if (b.noCollisionDamage || a.ignoreAllDamage) hitA = false;
+                if (a.noCollisionDamage || b.ignoreAllDamage) hitB = false;
+            }
+        }
+        float total = hitA ? HitBlock(a, forceA, okA, r) : 0.0f;
+        if (hitB) total += HitBlock(b, forceB, okB, r);
 
         CollisionEvent e;
         e.isBird = false;
@@ -67,7 +76,7 @@ ContactResult ResolveContact(const ContactObject& a, const ContactObject& b) {
         e.wasDamageDone = okA || okB;
         r.events.push_back(e);
 
-        if (total > 0) r.blockScoreAdd = std::floor(total) * T("classic.blockScore", 10.0f);
+        if (total > 0 && !a.exe40) r.blockScoreAdd = std::floor(total) * T("classic.blockScore", 10.0f);
         return r;
     }
 
@@ -109,7 +118,8 @@ ContactResult ResolveContact(const ContactObject& a, const ContactObject& b) {
     if (g_damageHook) damage = g_damageHook(bird.name, block.name, impact, damage);
     float dealt = 0;
 
-    if (block.hasStrength) {
+    // (4.6) Classic 4.0 / Seasons 4.x: a static block (the solid ground pieces, the "dirt") is not broken by a bird either: the Mighty Eagle's mass broke it
+    if (block.hasStrength && !(block.exe40 && (block.ignoreAllDamage || block.isStatic))) {      // exe 0x42d4b5: a block with ignoreAllDamage takes nothing from a bird
         float defence = block.hasDefence ? block.defence : 0.0f;
         float excess = damage - defence;
         dealt = excess;  // the original passes this on even when it is zero or negative

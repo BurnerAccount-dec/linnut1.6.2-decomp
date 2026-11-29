@@ -25,6 +25,7 @@ typedef struct {
  ZIO* Z;
  Mbuffer* b;
  const char* name;
+ int numSize;				/* size of a lua_Number in this chunk: 8, or 4 for the iPhone builds of Seasons 6.x */
 } LoadState;
 
 #ifdef LUAC_TRUST_BINARIES
@@ -68,6 +69,12 @@ static int LoadInt(LoadState* S)
 static lua_Number LoadNumber(LoadState* S)
 {
  lua_Number x;
+ if (S->numSize==4)
+ {
+  float f;
+  LoadVar(S,f);
+  return (lua_Number)f;
+ }
  LoadVar(S,x);
  return x;
 }
@@ -185,6 +192,13 @@ static void LoadHeader(LoadState* S)
  luaU_header(h);
  h[8]=4;				/* size of size_t in the exe's chunks (see LoadString) */
  LoadBlock(S,s,LUAC_HEADERSIZE);
+ S->numSize=sizeof(lua_Number);
+ if (s[10]==4 && s[11]==0)		/* 4 byte floats */
+ {
+  S->numSize=4;
+  h[10]=4;
+  h[11]=0;
+ }
  IF (memcmp(h,s,LUAC_HEADERSIZE)!=0, "bad header");
 }
 

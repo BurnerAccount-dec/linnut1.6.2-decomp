@@ -1,6 +1,14 @@
 -- updateEditor of Angry Birds 1.6.2 (data/scripts/gamelogic.lua). Angry Birds 1.6.3.1 ships the same editor with this one function emptied,
 -- so the engine runs this copy when a game's own updateEditor is only a stub (script_host.cpp, EnsureClassicEditor).
 -- Everything it calls (cursor, selectedObjects, createObject, saveLevel ...) is defined by the game's own scripts.
+-- (4.6) joints stack: a new joint between two objects that already have one gets the next free name (a .. b, then a .. b .. "_2", "_3" ...) instead of replacing it
+local function freeJointName(base)
+	if objects == nil or objects.joints == nil or objects.joints[base] == nil then return base end
+	local n = 2
+	while objects.joints[base .. "_" .. n] ~= nil do n = n + 1 end
+	return base .. "_" .. n
+end
+
 function updateEditor(dt, time)
 	-- an empty slot of the editor's level list has no file: the game's loadLevelInternal then returns early and never clears this flag, so the next level you pick would never load
 	if loadingPageDrawn then loadingPageDrawn = false end
@@ -489,12 +497,19 @@ function updateEditor(dt, time)
 			if #selectedObjects == 2 then
 				if editorJointPage then
 					-- the joint page: pick the type, the anchors and the motor / limits there, the joint is made when you click away
-					editor.newJoint = { name = selectedObjects[1].name .. selectedObjects[2].name,
+					editor.newJoint = { name = freeJointName(selectedObjects[1].name .. selectedObjects[2].name),
 									end1 = selectedObjects[1].name, end2 = selectedObjects[2].name, type = 1,
 									coordType = 2, x1 = 0, y1 = 0, x2 = 0, y2 = 0, collideConnected = false }
 					editorJointPage.newJoint = true
 				else
-					createJoint(selectedObjects[1].name .. selectedObjects[2].name, selectedObjects[1].name, selectedObjects[2].name, 1, 2, 0, 0, 0, 0)
+					createJoint(freeJointName(selectedObjects[1].name .. selectedObjects[2].name), selectedObjects[1].name, selectedObjects[2].name, 1, 2, 0, 0, 0, 0)
+				end
+				levelSaved = false
+			elseif #selectedObjects > 2 then
+				-- (4.6) three or more selected: each one is jointed to the next, in the order they were selected (a chain)
+				for i = 1, #selectedObjects - 1 do
+					local a, b = selectedObjects[i].name, selectedObjects[i + 1].name
+					createJoint(freeJointName(a .. b), a, b, 1, 2, 0, 0, 0, 0)
 				end
 				levelSaved = false
 			end
@@ -504,7 +519,7 @@ function updateEditor(dt, time)
 	if editorJointPage and #selectedObjects == 2 then
 		local jointType = (keyPressed["F1"] and 1) or (keyPressed["F2"] and 2) or (keyPressed["F3"] and 3) or (keyPressed["F4"] and 4) or (keyPressed["F5"] and 5) or (keyPressed["F6"] and 6) or (keyPressed["F7"] and 7) or (keyPressed["F8"] and 8) or (keyPressed["F9"] and 9) or (keyPressed["F10"] and 10) or (keyPressed["F11"] and 11)
 		if jointType then      -- F1 distance, F2 weld, F3 revolute, F4 prismatic, F5 "destroy attached", F6 pulley, F7 gear, F8 mouse, F9 line / wheel, F10 friction, F11 rope
-			editor.newJoint = { name = selectedObjects[1].name .. selectedObjects[2].name,
+			editor.newJoint = { name = freeJointName(selectedObjects[1].name .. selectedObjects[2].name),
 								end1 = selectedObjects[1].name, end2 = selectedObjects[2].name, type = jointType,
 								coordType = 2, x1 = 0, y1 = 0, x2 = 0, y2 = 0 }
 			if jointType == 4 then
@@ -516,8 +531,54 @@ function updateEditor(dt, time)
 			editorJointPage.newJoint = true
 		end
 	end
+	-- (4.6) the same keys with three or more selected: a chain of that joint, each object to the next in the order they were selected, with the anchors at the
+	-- centres (the joint window edits one joint at a time; select two to set anchors, motors and limits)
+	if editorJointPage and selectedObjects ~= nil and #selectedObjects > 2 then
+		local jointType = (keyPressed["F1"] and 1) or (keyPressed["F2"] and 2) or (keyPressed["F3"] and 3) or (keyPressed["F5"] and 5) or (keyPressed["F11"] and 11)
+		if jointType then
+			for i = 1, #selectedObjects - 1 do
+				local a, b = selectedObjects[i].name, selectedObjects[i + 1].name
+				createJoint(freeJointName(a .. b), a, b, jointType, 2, 0, 0, 0, 0)
+			end
+			levelSaved = false
+		end
+	end
 		
-	if not keyHold["SHIFT"] and keyHold["CONTROL"] then		
+	-- (4.6) as in the 8.0.3 editor: the draw order, the size and the collision of the selected objects
+	--   8 / 7: one step in front / behind (Shift: in front of / behind everything); 0 / 9: 10 % bigger / smaller; Shift + 0: collision on / off
+	--   (number keys: the block palettes of groups.lua use letters, Rio's nearly all of them; with a bird selected the numbers set its place in the line-up instead)
+	if selectedObjects ~= nil and #selectedObjects > 0 and not (selectedObjects[1] ~= nil and selectedObjects[1].controllable) and (keyPressed["7"] or keyPressed["8"] or keyPressed["9"] or keyPressed["0"]) then
+		for k, v in _G.pairs(selectedObjects) do
+			local o = objects.world[v.name]
+			if o ~= nil then
+				if keyPressed["0"] and keyHold["SHIFT"] then
+					setCollisionEnabled(v.name, o.collisionEnabled == false)
+				elseif keyPressed["9"] or keyPressed["0"] then
+					local f = keyPressed["0"] and 1.1 or 1 / 1.1
+					local s = (o.scale or 1) * f
+					setScale(v.name, s, s)
+					o.scale = s
+					-- the body grows with the picture: a polygon's points (getObjectVertices gives the object's position plus each point) or a circle's radius
+					local polys = getObjectVertices(v.name)
+					if polys ~= nil and #polys == 1 and #polys[1] >= 3 then
+						local pts = {}
+						for i, p in _G.ipairs(polys[1]) do pts[i] = { (p.x - o.x) * f, (p.y - o.y) * f } end
+						resizePolygon(v.name, pts)
+					else
+						local r = getRadius(v.name)
+						if r ~= nil and r > 0 then resizeCircle(v.name, r * f) end
+					end
+				elseif keyHold["SHIFT"] then
+					if keyPressed["8"] then bringObjectToFront(v.name) else sendObjectToBack(v.name) end
+				else
+					setObjectZOrder(v.name, getObjectZOrder(v.name) + (keyPressed["8"] and 1 or -1))
+				end
+			end
+		end
+		levelSaved = false
+	end
+
+	if not keyHold["SHIFT"] and keyHold["CONTROL"] then
 		if keyPressed["LEFT"] or keyPressed["RIGHT"] then
 			if selectedObjects ~= nil and #selectedObjects > 0 then
 				local px, py, w, h = getObjectListBounds(selectedObjects)

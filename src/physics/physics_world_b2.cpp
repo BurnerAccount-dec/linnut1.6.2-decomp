@@ -87,6 +87,22 @@ public:
         b_->ResetMassData();
         b_->SetTransform(b_->GetPosition(), b_->GetAngle());     // refreshes the broad-phase boxes
     }
+    void ResizeBox(float w, float h) override {
+        for (b2Fixture* fx = b_->GetFixtureList(); fx; fx = fx->GetNext())
+            if (fx->GetShape()->GetType() == b2Shape::e_polygon) const_cast<b2PolygonShape*>(static_cast<const b2PolygonShape*>(fx->GetShape()))->SetAsBox(w * 0.5f, h * 0.5f);
+        b_->ResetMassData();
+        b_->SetTransform(b_->GetPosition(), b_->GetAngle());
+    }
+    void ResizePolygon(const std::vector<float>& xy) override {
+        const int n = (int)(xy.size() / 2);
+        if (n < 3 || n > b2_maxPolygonVertices) return;
+        b2Vec2 pts[b2_maxPolygonVertices];
+        for (int i = 0; i < n; i++) pts[i].Set(xy[i * 2], xy[i * 2 + 1]);
+        for (b2Fixture* fx = b_->GetFixtureList(); fx; fx = fx->GetNext())
+            if (fx->GetShape()->GetType() == b2Shape::e_polygon) const_cast<b2PolygonShape*>(static_cast<const b2PolygonShape*>(fx->GetShape()))->Set(pts, n);
+        b_->ResetMassData();
+        b_->SetTransform(b_->GetPosition(), b_->GetAngle());
+    }
     void SetDensity(float d) override {
         for (b2Fixture* f = b_->GetFixtureList(); f; f = f->GetNext()) f->SetDensity(d);
         b_->ResetMassData();

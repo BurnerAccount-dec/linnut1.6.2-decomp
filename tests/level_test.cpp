@@ -23,6 +23,11 @@ int main(int argc, char** argv) {
     cfg.scriptPath = argv[1];
     cfg.imagePath = "images/pc_build";
     cfg.fontPath = "fonts/pc_build";   // a key of loadlist.lua; the sprite sheets are under <data>/images/pc_build
+    // a game with scripts_common (Space, Star Wars, Stella, Seasons 4.x): LT_COMMON=<scripts_common folder>, and LT_IMAGES / LT_FONTS for its asset profile, LT_MODEL for deviceModel
+    if (const char* v = std::getenv("LT_COMMON")) cfg.commonScriptPath = v;
+    if (const char* v = std::getenv("LT_IMAGES")) cfg.imagePath = v;
+    if (const char* v = std::getenv("LT_FONTS")) cfg.fontPath = v;
+    if (const char* v = std::getenv("LT_MODEL")) cfg.deviceModel = v;
     GamePlatform platform(argv[2]);
     ScriptHost scripts(platform, cfg);
     platform.Attach(scripts);

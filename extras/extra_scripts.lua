@@ -14,6 +14,11 @@
 --   09_social_levels.lua      (3.9) F12: the levels of a stand-in Angry Birds Social server
 --   10_stella_abilities.lua   (4.1.2) Stella's abilities for the Classic birds: the ricochet, the scream, the drop, the dash and the teleport
 --   11_christmas_slingshot.lua (4.5) F6: the Christmas tree slingshot of Angry Birds Friends 2.0.0 (its pictures and sounds are copied from the Friends apk, see the file)
+--   12_portals.lua (4.6): portals.link(a, b), the Seasons 4.1.0 portals in Lua for every game
+--   13_menu_pages.lua (4.6): menu pages from the template of the game's comments, fill meters (menuPages.fillDraw), tweens of item values
+--   14_facebook_boomerang.lua (4.6): 4.0.0's unused facebookBoomerangMode, switched on for the boomerang bird (off by default)
+--   15_keep_blocks_awake.lua (4.6): wakes the blocks round an object that is removed, so they do not hang asleep in the air (off by default: the retail games have the bug)
+--   16_marmosets.lua (4.6): Rio's marmosets (the "monkey" materials): idle chatter, a scream when falling, their own destroyed sound, settings.marmosetsDestroyed
 --   native_drawing/*.lua      (4.5) not in the list: the engine's own drawing (backgrounds, foregrounds, the bird trail, the aiming aid dots) written in Lua, for mods that
 --                             want to change it; see the top of each of those files
 -- Loading it a second time does nothing.
@@ -35,6 +40,11 @@ extraScriptFiles = {
 	"09_social_levels.lua",
 	"10_stella_abilities.lua",
 	"11_christmas_slingshot.lua",
+	"12_portals.lua",
+	"13_menu_pages.lua",
+	"14_facebook_boomerang.lua",
+	"15_keep_blocks_awake.lua",
+	"16_marmosets.lua",
 }
 
 do
@@ -56,6 +66,6 @@ do
 			missing[#missing + 1] = name
 		end
 	end
-	print("extra_scripts.lua loaded (version 24: " .. _G.table.concat(loaded, ", ") .. ")" .. (#missing > 0 and (", not found: " .. _G.table.concat(missing, ", ")) or "")
+	print("extra_scripts.lua loaded (version 26: " .. _G.table.concat(loaded, ", ") .. ")" .. (#missing > 0 and (", not found: " .. _G.table.concat(missing, ", ")) or "")
 		.. (_G.type(simulateAimingAid) == "function" and "" or "; this engine build is too old for the aiming aid, rebuild it"))
 end
