@@ -172,7 +172,33 @@ struct Reader {
     void Skip(uint64_t n) { if ((uint64_t)(end - p) < n) { bad = true; p = end; } else p += n; }
 };
 
-struct Folder { uint64_t packPos = 0, packSize = 0, unpackSize = 0; uint8_t props[5] = {0}; bool lzma = false; };
+struct Folder { uint64_t packPos = 0, packSize = 0, unpackSize = 0; uint8_t props[5] = {0}; bool lzma = false; bool lzma2 = false; };
+
+// (4.6) LZMA2 (coder 0x21, Angry Birds 8.0.3's config archives): chunks of plain bytes (control 1 or 2) or of LZMA data. Each LZMA chunk here must reset the
+// state and give its properties (control 0xE0 and up), which is how small files are written; anything else is refused.
+bool Lzma2Decode(const uint8_t* in, size_t inSize, uint8_t* out, size_t outSize) {
+    size_t i = 0, o = 0;
+    while (i < inSize) {
+        uint8_t c = in[i++];
+        if (c == 0) return o == outSize;
+        if (c == 1 || c == 2) {
+            if (i + 2 > inSize) return false;
+            size_t n = ((size_t)in[i] << 8 | in[i + 1]) + 1; i += 2;
+            if (i + n > inSize || o + n > outSize) return false;
+            std::memcpy(out + o, in + i, n); i += n; o += n;
+            continue;
+        }
+        if (c < 0xE0 || i + 5 > inSize) return false;
+        size_t unpack = ((size_t)(c & 0x1F) << 16 | (size_t)in[i] << 8 | in[i + 1]) + 1;
+        size_t pack = ((size_t)in[i + 2] << 8 | in[i + 3]) + 1;
+        uint8_t props[5] = {in[i + 4], 0, 0, 0x40, 0};   // the dictionary size does not matter to this decoder (it keeps all the output)
+        i += 5;
+        if (i + pack > inSize || o + unpack > outSize) return false;
+        if (!LzmaDecode(props, in + i, pack, out + o, unpack)) return false;
+        i += pack; o += unpack;
+    }
+    return o == outSize;
+}
 
 // Reads PackInfo + UnpackInfo of a StreamsInfo; leaves the reader after the StreamsInfo's end marker only as far as needed.
 bool ReadStreams(Reader& r, Folder& f) {
@@ -205,6 +231,9 @@ bool ReadStreams(Reader& r, Folder& f) {
             if (idSize == 3 && coder[0] == 3 && coder[1] == 1 && coder[2] == 1 && propSize == 5) {
                 for (int i = 0; i < 5; i++) f.props[i] = r.U8();
                 f.lzma = true;
+            } else if (idSize == 1 && coder[0] == 0x21 && propSize == 1) {
+                r.U8();
+                f.lzma2 = true;
             } else return false;
             if (r.U8() != 0x0C) return false;
             for (uint64_t i = 0; i < numFolders; i++) { uint64_t s = r.Number(); if (i == 0) f.unpackSize = s; }
@@ -238,6 +267,7 @@ bool SevenZipExtractFirst(const std::vector<uint8_t>& a, std::vector<uint8_t>& o
         Folder f;
         if (!ReadStreams(r, f) || 32 + f.packPos + f.packSize > a.size()) return false;
         out.assign((size_t)f.unpackSize, 0);
+        if (f.lzma2) return Lzma2Decode(a.data() + 32 + f.packPos, (size_t)f.packSize, out.data(), out.size());
         return LzmaDecode(f.props, a.data() + 32 + f.packPos, (size_t)f.packSize, out.data(), out.size());
     }
     return false;

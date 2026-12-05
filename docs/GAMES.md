@@ -9,6 +9,7 @@ Natives are shared where behaviour is the same and kept per line where it differ
 | Friends 2.0.0 | `TutorialMode.lua` | friends2_natives.lua |
 | Rio | `LoadRioTables` | Rio tables |
 | Hatchery | | hatchery_natives.lua |
+| Seasons 6.6.2 and Angry Birds 8.0.3 (iPhone) | `EventManager.lua` + `subsystemsapi.lua` (6.6.2 also `themes/theme51.lua`) | seasons6_natives.lua (the functions are listed in SCRIPTING.md, "Angry Birds 8.0.3 drawing and queries") |
 | Classic 1.x/2.x | none | built-in |
 
 Every game also gets the generic fallback stubs (see STUBS.md), so a missing native is a no-op instead of an error.

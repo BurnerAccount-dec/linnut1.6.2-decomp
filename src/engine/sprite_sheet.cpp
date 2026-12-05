@@ -195,6 +195,7 @@ bool ParseCompoJson(const std::string& file, std::vector<CompoSprite>& out, std:
     for (const JVal& c : list->arr) {
         CompoSprite cs;
         cs.name = c.String("name");
+        cs.topFirst = true;
         if (const JVal* parts = c.Get("sprites")) {
             for (const JVal& sp : parts->arr) {
                 CompoPart p;

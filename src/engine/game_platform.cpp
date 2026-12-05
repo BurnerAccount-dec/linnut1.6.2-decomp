@@ -371,7 +371,9 @@ GamePlatform::GamePlatform(const std::string& dataRoot) : dataRoot_(dataRoot) {}
 // The physics world is made on first use, when the scripts have told which game this is: Rio uses Box2D 2.2.0, the others 2.1.x.
 PhysicsWorld& GamePlatform::Physics() {
     if (physics_) return *physics_;
+    // (4.6) 8.0.3: its exe is built on Box2D 2.3 (it has b2MotorJoint, which 2.3.0 added)
     Box2DVersion ver = scripts_ && (scripts_->IsRio() || scripts_->IsSpace() || scripts_->IsStella()) ? Box2DVersion::V22 : Box2DVersion::V21;   // (Stella: its blocks are a tenth of the classic size, see below)
+    if (scripts_ && scripts_->IsClassic8()) ver = Box2DVersion::V23;   // 8.0.3: Box2D 2.3.0 with the game builds' constants (third_party/box2d23)
     if (const char* f = std::getenv("AB_BOX2D")) ver = std::string(f) == "21" ? Box2DVersion::V21 : Box2DVersion::V22;  // test override
     if (requestedBox2D_) ver = requestedBox2D_ == 21 ? Box2DVersion::V21 : Box2DVersion::V22;
     physics_ = MakePhysicsWorld(ver);
@@ -410,12 +412,23 @@ PhysicsWorld& GamePlatform::Physics() {
     } else if (scripts_ && scripts_->IsRio()) physics_->SetSolverSettings(0.05f, 0.25f, 0.1f);
     else physics_->SetSolverSettings(0.05f, 0.25f, 0.1f);
     if (!(scripts_ && (scripts_->IsSpace() || scripts_->IsStella()))) { solverBase_[0] = 0.05f; solverBase_[1] = 0.25f; solverBase_[2] = 0.1f; }
+    // (4.6) 8.0.3: collider type 9 ("none" in blocks.lua's collider_types) is what its decorations (grass, rocks, shadows) are given; they
+    // touch nothing, so the grass tufts laid over a structure's feet do not push its blocks apart when the level starts
+    if (scripts_ && scripts_->IsClassic8()) for (int t = 0; t < PhysicsWorld::kColliderTypes; t++) physics_->SetColliderRule(9, t, false);
+    // (4.7) Seasons 6.6.2 numbers its collider types its own way (blocks.lua collider_types): 5 is the pig, which meets everything (the
+    // engine's own 5 is the older games' ghost). Its decorations (13, staticNoCollision) need no rule: gamelogic makes them sensors itself.
+    if (scripts_ && scripts_->IsSeasons6() && !scripts_->IsClassic8())
+        for (int t = 0; t < PhysicsWorld::kColliderTypes; t++) physics_->SetColliderRule(5, t, true);
+    // (4.7) Seasons 6.6.2 and 8.0.3 step their world with 10 velocity and 10 position iterations (8.0.3's exe at 0x1000823ac: Step(dt, 10, 10));
+    // with the scripts' smaller counts their plank towers sank slowly out of true and the pigs rolled off them
+    physics_->fixedIterations = scripts_ && scripts_->IsSeasons6() ? 10 : 0;
     if (scripts_ && scripts_->IsSpace()) physics_->SetGravity(0, 0);   // Space: only the gravitation sensors pull (the scripts never call setWorldGravity)
     physics_->startAsleep = std::getenv("AB_ASLEEPSTART") != nullptr || (scripts_ && scripts_->IsFirstGame() && std::getenv("AB_ASLEEP10") != nullptr);   // v2.2: the exe creates every body awake (b2BodyDef.awake = 1 at 0x411590 and the other creators); AB_ASLEEPSTART=1 starts blocks asleep for testing
-    if (std::getenv("AB_PHYSDBG")) std::fprintf(stderr, "PHYS Box2D %s\n", physics_->Version() == Box2DVersion::V22 ? "2.2.0" : "2.1.1");
+    if (std::getenv("AB_PHYSDBG")) std::fprintf(stderr, "PHYS Box2D %s\n", physics_->Version() == Box2DVersion::V23 ? "2.3.0" : physics_->Version() == Box2DVersion::V22 ? "2.2.0" : "2.1.1");
     physics_->onBeginContact = [this](PhysObject& a, PhysObject& b, ContactHandle& c) { OnContact(a, b, c); };
     physics_->onEndContact = [this](PhysObject& a, PhysObject& b) {
         if (scripts_) EmitHook(scripts_->State(), "contactEnd", a.name.c_str(), b.name.c_str());
+        if (scripts_ && scripts_->IsClassic8()) { CallCollisionPair("onEndContact", a.name, b.name); return; }   // (4.6) 8.0.3: onEndContact(a, b)
         if (scripts_ && scripts_->IsStarWars()) {          // 0x41f370: both bodies wake up, sensors report a trigger exit, every contact reports exitCollision
             if (a.pbody && !a.pbody->IsStatic()) a.pbody->SetAwake(true);
             if (b.pbody && !b.pbody->IsStatic()) b.pbody->SetAwake(true);
@@ -1433,6 +1446,7 @@ void GamePlatform::OnContactStarWars(PhysObject& pa, PhysObject& pb, ContactHand
 void GamePlatform::OnContact(PhysObject& pa, PhysObject& pb, ContactHandle& contact) {
     if (scripts_) EmitHook(scripts_->State(), "contact", pa.name.c_str(), pb.name.c_str());
     if (scripts_ && (scripts_->IsStarWars() || scripts_->IsStella())) { OnContactStarWars(pa, pb, contact); return; }
+    if (scripts_ && scripts_->IsClassic8()) { OnContactClassic8(pa, pb, contact); return; }
     // v2.5: a contact with a sensor goes to the global enterCollision(a, b) / exitCollision(a, b) in every game whose script defines one of them (Space always)
     if (scripts_ && (pa.isSensor || pb.isSensor) && (scripts_->IsSpace() || HasScriptFunction("enterCollision") || HasScriptFunction("exitCollision"))) {
         if (scripts_->IsSpace()) SpaceSensorTouch(pa, pb, true);
@@ -1844,8 +1858,11 @@ void GamePlatform::EndFrame() {
     const bool drawnAhead = menuDrawnAhead_;
     // 2.0.0 draws the menu list itself, in screen space, over everything (0x4161c0)
     if (!menuParticlesByScript_ && !IsSeasonsScripts() && !drawnAhead) DrawParticlesOf(false, 1);
+    else if (scripts_ && scripts_->IsClassic8() && !drawnAhead) DrawParticlesOf(false, 1);   // (4.6) 8.0.3: the menus' particles over everything
     menuDrawnAhead_ = false;
     FlushZ();
+    // (4.7) engine.on("drawFrame"): over the finished frame (menus and HUD included), in screen space; 8.0.3's debug overlay (F) draws here
+    if (scripts_) { RenderState keep = state_; state_ = RenderState(); EmitHook(scripts_->State(), "drawFrame"); FlushZ(); state_ = keep; }
     // the ads stand-in (Classic 3.x pause menu promo) draws over the finished frame, below the cursor
     if (scripts_ && backend_) {
         lua_State* L = scripts_->State();
@@ -2151,6 +2168,16 @@ const GamePlatform::TextureInfo* GamePlatform::TextureFile(const std::string& pa
             if (LoadPngFile(alt, image, &altError)) loaded = true; else if (altError.find("cannot open") == std::string::npos) error = altError;
         }
     }
+    if (!loaded && path.size() > 4 && path.compare(path.size() - 4, 4, ".png") == 0) {
+        // (4.7) Seasons 6.6.2 keeps some ground textures only as a pixel stream (NAME.stream.7z, described by NAME.sheet.json): a ground
+        // asked for before its sheet was read is decoded from there
+        const std::string stem = path.substr(0, path.size() - 4);
+        SpriteSheet sheet;
+        if (ParseSheetJson(stem + ".sheet.json", sheet, nullptr)) {
+            const size_t sl = stem.find_last_of('/');
+            if (const Image* s = StreamAtlas((sl == std::string::npos ? std::string(".") : stem.substr(0, sl)) + "/" + sheet.image)) { image = *s; loaded = true; }
+        }
+    }
     if (!loaded && error.find("cannot open") != std::string::npos) {   // v3.1: Rio HD 2.0.0 asks for a theme texture next to the block sheets (ingame_assets) while it sits in a sibling folder (themes_ios)
         size_t slash = path.find_last_of('/');
         size_t up = slash == std::string::npos || slash == 0 ? std::string::npos : path.find_last_of('/', slash - 1);
@@ -2180,7 +2207,7 @@ const GamePlatform::TextureInfo* GamePlatform::TextureFile(const std::string& pa
 // A point of a sprite: rotate by the state's angle about (cx, cy), then translate and scale.
 void GamePlatform::Transform(float x, float y, float cx, float cy, float& ox, float& oy) const {
     float c = std::cos(state_.angle), s = std::sin(state_.angle);
-    float dx = x - cx, dy = y - cy;
+    float dx = (x - cx) * state_.lsx, dy = (y - cy) * state_.lsy;
     if (state_.skewX != 0 || state_.skewY != 0) { float sdx = dx + state_.skewX * dy, sdy = dy + state_.skewY * dx; dx = sdx; dy = sdy; }   // v2.2 shear about the pivot
     float rx = c * dx - s * dy, ry = s * dx + c * dy;
     if (state_.hasScalePivot) {   // the pivot argument of the drawing call: that point stays where it is (moved by tx, ty) and the rest grows from it
@@ -2268,7 +2295,8 @@ void GamePlatform::ResDrawSprite(const std::string& name, float x, float y, int 
     }
     std::string oldCompo = compoTag_;
     compoTag_ = name;
-    for (const CompoPart& part : compo->parts) {
+    for (size_t pi = 0; pi < compo->parts.size(); pi++) {
+        const CompoPart& part = compo->parts[compo->topFirst ? compo->parts.size() - 1 - pi : pi];
         const SpriteSheet* partSheet = nullptr;
         const Sprite* ps = sprites_.Find(part.sprite, &partSheet);
         if (!ps || part.hidden) continue;   // hidden: Classic 4.0 setCompoSpriteEntry(..., {visible = false})
@@ -3015,6 +3043,33 @@ void GamePlatform::SetTheme(const std::string& themeArg) {
             lua_getfield(L, -1, theme.c_str());
             if (lua_istable(L, -1)) {
                 int t = lua_gettop(L);
+                // Seasons 6.x: one `layers` list, the background layers up to an empty entry and the foreground layers after it
+                // (gamelogic reads it the same way). It is read here as bgLayers and fgLayers, without changing the game's table.
+                lua_getfield(L, t, "bgLayers");
+                const bool hasBg = lua_istable(L, -1);
+                lua_pop(L, 1);
+                lua_getfield(L, t, "layers");
+                if (!hasBg && lua_istable(L, -1)) {
+                    int lt = lua_gettop(L), maxKey = 0;
+                    lua_pushnil(L);
+                    while (lua_next(L, lt)) { if (lua_type(L, -2) == LUA_TNUMBER) maxKey = std::max(maxKey, (int)lua_tonumber(L, -2)); lua_pop(L, 1); }
+                    lua_newtable(L); int view = lua_gettop(L);
+                    lua_newtable(L); int bg = lua_gettop(L);
+                    lua_newtable(L); int fg = lua_gettop(L);
+                    int nb = 0, nf = 0; bool inFg = false;
+                    for (int i = 1; i <= maxKey; i++) {
+                        lua_rawgeti(L, lt, i);
+                        bool sep = !lua_istable(L, -1);
+                        if (!sep) { lua_rawgeti(L, -1, 2); sep = !lua_isstring(L, -1); lua_pop(L, 1); }   // the divider is an empty entry ({})
+                        if (sep) { lua_pop(L, 1); inFg = true; continue; }
+                        lua_rawseti(L, inFg ? fg : bg, inFg ? ++nf : ++nb);
+                    }
+                    lua_setfield(L, view, "fgLayers");
+                    lua_setfield(L, view, "bgLayers");
+                    lua_newtable(L); lua_pushvalue(L, t); lua_setfield(L, -2, "__index"); lua_setmetatable(L, view);
+                    lua_replace(L, t);
+                    lua_pop(L, 1);
+                } else lua_pop(L, 1);
                 auto number = [&](int table, const char* key, float def) {
                     lua_getfield(L, table, key);
                     float v = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : def;
@@ -3186,7 +3241,8 @@ void GamePlatform::SetTheme(const std::string& themeArg) {
                             if (lua_isnumber(L, -1) && layer.autoScroll == 0.0f) layer.autoScroll = -(float)lua_tonumber(L, -1) / 60.0f;
                             lua_pop(L, 1);
                             lua_rawgeti(L, -1, 6);
-                            layer.hasFixedX = lua_isnumber(L, -1) != 0;         // the Seasons crane layers carry a position here; Piglantis' fixed layers (the islands) have none and start at the level's left edge
+                            layer.hasFixedX = lua_isnumber(L, -1) != 0;
+                            if (layer.hasFixedX && scripts_ && scripts_->IsClassic8()) { layer.useFixedXPos = true; layer.fixedXPos = (float)lua_tonumber(L, -1); }         // the Seasons crane layers carry a position here; Piglantis' fixed layers (the islands) have none and start at the level's left edge
                             lua_pop(L, 1);
                             // (4.5) Seasons 4.x: fillBelow = {r, g, b, a} fills the screen below the layer's bottom edge in that colour (Pig Days' sky under its background)
                             lua_getfield(L, -1, "fillBelow");
@@ -3308,6 +3364,12 @@ void GamePlatform::SetTheme(const std::string& themeArg) {
                                 fgAuto_.push_back(lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f);
                                 fgOffset_.push_back(0.0f);
                                 lua_pop(L, 1);
+                                if (scripts_ && scripts_->IsClassic8()) {   // (4.6) 8.0.3: index 7 is the layer's height in world pixels (the tutorial's grass: -40, up)
+                                    lua_rawgeti(L, -1, 7);
+                                    fgOffY_.resize(fgLayers_.size(), 0.0f);
+                                    if (lua_isnumber(L, -1)) fgOffY_.back() = (float)lua_tonumber(L, -1);
+                                    lua_pop(L, 1);
+                                }
                                 fgWater_.resize(fgLayers_.size());
                                 lua_getfield(L, -1, "water"); fgWater_.back().water = lua_toboolean(L, -1) != 0; lua_pop(L, 1);
                                 lua_getfield(L, -1, "scaleWobbleY"); fgWater_.back().wobbleY = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f; lua_pop(L, 1);
@@ -3964,7 +4026,8 @@ void GamePlatform::DrawBackground() {
             const float sh = sp ? (float)sp->h : (float)ch;
             for (float x = std::trunc(x0); x <= right; x += w, tile++) DrawLayerInstance(0, (int)(&layer - &bgLayers_[0]) + 1, tile, layer.sprite, x, w, sh, sp != nullptr);
         } else {
-            if (layer.hasFixedX) { place += firstFixed ? startX * 0.0625f * w : w * 0.5f; firstFixed = false; }
+            if (layer.useFixedXPos) place = layer.fixedXPos;
+            else if (layer.hasFixedX) { place += firstFixed ? startX * 0.0625f * w : w * 0.5f; firstFixed = false; }
             else place = w * 0.5f;
             state_.tx = place - std::trunc(place) + layer.dx / (s * worldScale_);
             if (std::getenv("AB_DRAWDBG")) std::fprintf(stderr, "BGFIXED %s place=%g w=%g shift=%g\n", layer.sprite.c_str(), place, w, shift);
@@ -4195,7 +4258,10 @@ void GamePlatform::DrawPhysObject(PhysObject& o) {
     // Space draws the scale as it is: the sensors and trigger markers are defined with scale = 0 (BLOCK_SENSOR_PIG_A / _B ...), which draws nothing;
     // an unscaled sprite here was the blue dot on the pig's spawn spot and on other sensor bodies
     if (Physics().spaceRules && (drawSX == 0 || drawSY == 0)) { state_ = saved; return; }
-    if ((useScale || creatureScale || o.wobDX != 0 || o.wobDY != 0) && drawSX != 0 && drawSY != 0) {
+    if (scripts_ && scripts_->IsClassic8() && o.scaled && drawSX != 0 && drawSY != 0) {
+        // (4.6) 8.0.3: the object's scale is in its own axes, so a turned, squashed cast shadow stays a flat blob under the block
+        state_.lsx = drawSX; state_.lsy = drawSY;
+    } else if ((useScale || creatureScale || o.wobDX != 0 || o.wobDY != 0) && drawSX != 0 && drawSY != 0) {
         state_.sx *= drawSX; state_.sy *= drawSY;
         state_.tx = (x + saved.tx) / drawSX - x;
         state_.ty = (y + saved.ty) / drawSY - y;
@@ -4221,7 +4287,8 @@ void GamePlatform::DrawPhysObject(PhysObject& o) {
         if (sp) {
             drawPart(*sheet, *sp, (float)-sp->pivotX, (float)-sp->pivotY);
         } else {
-            for (const CompoPart& part : compo->parts) {
+            for (size_t pi = 0; pi < compo->parts.size(); pi++) {
+                const CompoPart& part = compo->parts[compo->topFirst ? compo->parts.size() - 1 - pi : pi];
                 const SpriteSheet* partSheet = nullptr;
                 const Sprite* ps = sprites_.Find(part.sprite, &partSheet);
                 if (ps && part.exact) {
@@ -4288,7 +4355,9 @@ std::vector<PhysObject*> GamePlatform::DrawGroup(int which) {
             return za != zb ? za < zb : a->name < b->name; });
         return group;
     }
-    if (rio) {
+    if (rio || (scripts_ && scripts_->IsClassic8())) {
+        // (4.6) 8.0.3 draws its objects the same way: one pass from the lowest z_order up (the islands 0, blocks 2, birds 4, cast shadows 5,
+        // grass tufts up to 14, rocks 17), the names of a layer in creation order.
         // Rio (drawGameNative 0x41b660): the create natives file each object's name under (int)z_order (0x41752d, ftol) in a table that is walked from
         // the lowest layer up, one pass for every object; the names of a layer stay in creation order. There are no static / moving / bird groups.
         if (which != 0) return group;
@@ -4877,6 +4946,9 @@ void GamePlatform::DrawMenuParticlesInAdvance() {
 }
 
 void GamePlatform::DrawParticles(bool world) {
+    // (4.6) 8.0.3: drawParticlesNative is the game's own list (feathers, splinters), drawn under the sling's holder and the foreground; the menus'
+    // list (the second) goes over the whole finished frame, as the exe draws it after the scripts (see EndFrame)
+    if (!world && scripts_ && scripts_->IsClassic8()) { DrawParticlesOf(false, 0); return; }
     if (!world) menuParticlesByScript_ = true;
     DrawParticlesOf(world, -1);
 }
@@ -5141,7 +5213,7 @@ void GamePlatform::ConsoleCommand(const std::string& raw) {
             requestedBox2D_ = std::atoi(arg.c_str());
             std::printf("console: Box2D %s is used from the next level load (restart the level to apply it)\n", arg == "21" ? "2.1.1" : "2.2.0");
         } else {
-            std::printf("console: physics is Box2D %s%s\n", physics_ ? (physics_->Version() == Box2DVersion::V22 ? "2.2.0" : "2.1.1") : "not started",
+            std::printf("console: physics is Box2D %s%s\n", physics_ ? (physics_->Version() == Box2DVersion::V23 ? "2.3.0" : physics_->Version() == Box2DVersion::V22 ? "2.2.0" : "2.1.1") : "not started",
                         requestedBox2D_ ? (requestedBox2D_ == 21 ? " (2.1.1 requested)" : " (2.2.0 requested)") : "");
         }
     } else if (cmd == "fps") {
@@ -5840,4 +5912,48 @@ void GamePlatform::SpawnFGLayerParticles(int id) {
     if (it == fgParticles_.end()) return;
     AddParticles(it->second, 1.0f, camX_, camY_, 0.0f, 0.0f, 0.0f, false, false);
 }
+// (4.6) Angry Birds 8.0.3 (0x10007f37c, the contact listener's BeginContact): all the damage, points, sounds and particles of a hit are in
+// the scripts (AdventureModeCollisions / CollisionCallbacks). The exe only calls the global
+//   onCollision(nameA, nameB, normalX, normalY, pointX, pointY, result)
+// with the contact's world manifold (the normal from A to B and the first point, physics units) and an empty table `result`, which the
+// scripts may fill: shouldDisableContact turns this contact off for the step, and newCollisionPathParameters = {birdName,
+// afterCollisionVelocityX, afterCollisionVelocityY} gives a bird the speed it leaves the hit with.
+void GamePlatform::OnContactClassic8(PhysObject& pa, PhysObject& pb, ContactHandle& contact) {
+    lua_State* L = scripts_->State();
+    const int top = lua_gettop(L);
+    lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
+    lua_getfield(L, -1, "onCollision");
+    if (!lua_isfunction(L, -1)) { lua_settop(L, top); return; }
+    float px, py, nx, ny;
+    contact.WorldManifold(px, py, nx, ny);
+    lua_pushstring(L, pa.name.c_str());
+    lua_pushstring(L, pb.name.c_str());
+    lua_pushnumber(L, nx); lua_pushnumber(L, ny);
+    lua_pushnumber(L, px); lua_pushnumber(L, py);
+    lua_newtable(L);
+    const int result = lua_gettop(L);
+    lua_pushvalue(L, result);
+    lua_insert(L, -9);                                   // keep the table under the function and its arguments
+    if (lua_pcall(L, 7, 0, 0) != 0) {
+        std::fprintf(stderr, "script error (skipped, the game goes on): onCollision: %s\n", lua_tostring(L, -1));
+        lua_settop(L, top);
+        return;
+    }
+    const int res = top + 2;                             // env, then the kept table
+    lua_getfield(L, res, "shouldDisableContact");
+    if (lua_toboolean(L, -1)) contact.SetEnabled(false);
+    lua_pop(L, 1);
+    lua_getfield(L, res, "newCollisionPathParameters");
+    if (lua_istable(L, -1)) {
+        const int p = lua_gettop(L);
+        std::string bird; float vx = 0, vy = 0;
+        lua_getfield(L, p, "birdName"); if (lua_isstring(L, -1)) bird = lua_tostring(L, -1); lua_pop(L, 1);
+        if (!bird.empty() && GetNumber(L, p, "afterCollisionVelocityX", vx) && GetNumber(L, p, "afterCollisionVelocityY", vy)) {
+            VelocityChange vc; vc.name = bird; vc.velocity = {vx, vy}; vc.immediate = false;
+            Physics().ApplyVelocityChange(vc);
+        }
+    }
+    lua_settop(L, top);
+}
+
 }  // namespace ab

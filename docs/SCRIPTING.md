@@ -533,6 +533,10 @@ end
 
 `extras/extra_scripts/13_menu_pages.lua` builds menu pages of the Classic 1.6.x menu from the template in the game's own comments (item values `updateFunction`, `page`, `action`, `visible`, `selectable`, `sprite`, `text`, `textBoxSize`, `x`, `y`, `hanchor`, `vanchor`, `font`, `sound`, `itemDrawFunction`; page values `titleText`, `titleFont`, `titleSprite`, `backgroundSprite`, `backgroundOverlaySprite`, `backgroundDrawFunction`, `popup`, `font`, `state`, `sound`), filling in the defaults. `menuPages.page(def)` and `menuPages.item(def)` make them, `menuPages.open(page)` shows a page, `menuPages.fillDraw` is a fill meter for any item (`fill` 0..100, `fillDirection`, `fillEase`), and `menuPages.tween(table, key, to, seconds [, ease [, done]])` animates any value. See the top of the file for an example.
 
+### `isEditing()` (4.6)
+
+Whether the level editor is on, as the game last set it with `setEditing`. The games register it but never call it; it answered false before. Use it to tell the editor from play: once `updateEditor` is wrapped (the engine and extra scripts do), `currentGameMode == updateEditor` no longer works.
+
 ### `scaleObject(name, factor [, factorY])` (4.6)
 
 Scales an object's picture and its body together (`setScale` changes only the picture). A body made of one polygon has its points scaled about the object's position, a circle its radius; a body of several pieces only gets the picture. Returns the new scale x and y, or `nil` when there is no such object. The editor's 0 / 9 keys do the same with 1.1 and 1 / 1.1.
@@ -982,7 +986,9 @@ Documented in full above: `createSilhouette`, `predictCollision`, gravity of one
 
 These are in the original scripts' call lists but have nothing to do on a PC. They exist so the scripts run; they do nothing and return `nil` unless a value is shown.
 
-- Registration and updates: `openRegistrationDialog`, `registerKey`, `requestLatestVersionNumber`, `checkForUpdates`, `callVersionUpdater`, `checkRegistrationResult` (`false`), `getUnlockRequestChecksum` (`""`).
+- Registration and updates: `openRegistrationDialog` (the registration window, see below), `registerKey`, `requestLatestVersionNumber`, `checkForUpdates`, `callVersionUpdater`, `checkRegistrationResult` (`false`), `getUnlockRequestChecksum` (`""`).
+
+`openRegistrationDialog(title, validationURL, registrationURL, keyType)` opens the registration window of the Windows releases over the game: "Go to Rovio Shop..." opens the shop page in the browser, then a key field and Register. The key is not sent anywhere: without a network connection (`isNetworkConnected()`) Register shows the exe's "Registration failed..." text, with one it asks to activate in the retail game. The call returns `""` at once (the exe's window stopped the game until it was closed). `abRegistration.open` tells whether the window is showing, `abRegistration.status` the message. The games call it only when their `options.lua` sets `g_registrationEnabled = true`.
 - Crystal, Game Center, leaderboards, achievements: `activateCrystalUI`, `activateCrystalUIAtProfile`, `deactivateCrystalUI`, `showCrystalSplash`, `isCrystalSplashShowing` (`false`), `isCrystalUIShowing` (`false`), `userEnabledCrystal` (`false`), `avoidCrystalBackgroundActivity`, `initGameCenter`, `getLeaderboardScoresForPlayers`, `getLeaderboardScoresForRange`, `showLeaderboards`, `showAchievements`, `postHighscore`, `unlockAchievement`.
 - Statistics: `logFlurryEvent`, `logFlurryEventWithParam`, `logFlurryEventWithParams`, `flushMedioEvents`, `logMedioAnonymousIDtoFlurry`, `logMedioEvent`.
 - Ads and in-app purchases: `requestAd`, `showAd`, `hideAd`, `requestBannerAd`, `showBannerAd`, `hideBannerAd`, `requestInterstitialAd`, `requestAndShowInterstitialAd`, `showInterstitialAd`, `requestExpandableAd`, `showExpandableAd`, `stopAds`, `requestAdvertisement`... `showAdvertisement`, `hideAdvertisement`, `requestInterstitial`, `showInterstitial`, `requestVideoAd`, `requestAndShowVideo`, `showVideoAdvertisement`, `enableiAds`, `disableiAds`, `iAdsSupported` (`false`), `videoReady` (`false`), `iapBuyItem`, `iapGetItemAt`, `iapGetItemCount`, `iapInitItemPurchase`, `iapInitTimeOut`, `iapIsAllowed` (`false`), `native_isPaymentInitialized` (`false`), `native_initPaymentProvider`, `native_iapRestorePurchases`.
@@ -1101,6 +1107,8 @@ Pick the lever in this order: a tuning value if there is one, an event if you on
 | `zoom.stepIn` | 0.2 | mouse wheel, zoom of 1 or more | Zoom change per wheel notch. |
 | `zoom.stepOut` | 0.1 | mouse wheel, zoom below 1 | Zoom change per wheel notch. |
 | `zoom.duration` | 0.5 | mouse wheel | Seconds a zoom change takes. |
+| `editor.zoomMin` | 0.05 | level editor (a level's own `editorZoom.min` comes first) | The farthest the editor zooms out (below 0 the level used to turn inside out). |
+| `editor.zoomMax` | none | level editor (a level's own `editorZoom.max` comes first) | The closest the editor zooms in; unset, no limit. |
 
 **Physics names** (read every physics step, all games; set them as `tuning["water.band"] = 3`):
 
@@ -1417,6 +1425,7 @@ end
 | `engine.drawObject(name)` | before the engine draws each physics object, every frame | return `false` and the object is not drawn (draw it yourself in `drawGame` if you want a different picture); any other result draws it as usual |
 | `engine.on("drawGameBefore", f)` | before the engine draws the blocks, birds and pigs | draw behind everything in the scene; the render state is the world camera, as the engine uses it |
 | `engine.on("drawGame", f)` | after the scene is drawn | draw on top; the render state is reset to screen pixels, so use `getCamera()` to place things at world positions |
+| `engine.on("drawFrame", f)` | (4.7) over the finished frame, after the menus and the HUD | draw over everything in screen pixels (8.0.3's debug overlay draws here) |
 
 The order in which objects are drawn is `z_order`: set `objects.world[name].z_order` through `setObjectZOrder(name, z)`, or `bringObjectToFront` / `sendObjectToBack`.
 
@@ -1692,3 +1701,20 @@ Limits: one shader per sprite; a shader cannot draw outside the sprite it is dra
 Matched against the iPhone exe of 6.6.2 and available in every game: `setAngleRAD(a)` / `setAngleDEG(a)` (the angle of the draw state), `setObjectColor(name, r, g, b, a [, mode])` (`"colorize"`, `"colorizeAdditive"`, anything else passes the picture through) with `resetObjectColor(name)` (puts back the colour the object had), `useAdditiveBlendingForObject(name, on)`, `doesFileExist(path)`, `hasBody(name)`, `getSystemTimeStamp()` (milliseconds), `setPhysicsIterations(velocity, position)` (the same as `tuning["solver.velocityIterations"]` and `["solver.positionIterations"]`), `setPhysicsEnabledNative(on)` and `setFilterGroup(name, group)`. `resizeBox(name, width, height)` gives every box shape of the object that full size (nothing happens when a side is half a unit or less) and `resizePolygon(name, points)` gives its polygon shapes the points (`{x1, y1, x2, y2 ...}` or `{{x1, y1}, ...}`, at most 8); both work the mass out again.
 
 The scripts of the game itself (`scripts/` with its `EventManager.lua` and `subsystemsapi.lua`) are recognised when the data folder is loaded, and `seasons6_natives.lua` is run first. It answers what the game's start-up code asks of the exe: `NativePlatformScore`, `NativeCloudAssets`, `NativeCloudPayment` (nothing can be bought), `NativeLocalization`, `NativeLocalDate`, `native.TimeStamp` / `native.RovioShelf`, `dynamic` (asset loading, no-ops), `loadLoadList(resolution)` (puts `images/<resolution>/loadlist.json` in the global `loadlist`; a pack that is not there gives an empty list), `readJSONToLuaTable(path, name)`, `createAudioFromLua`, `compareVersions`, `getEpoch` and the Flash animation calls (`flashAnimationLoad`, `drawFlashAnimation` ... still placeholders: they load nothing and draw nothing). The game's `blocks.lua` is run into its own table, which becomes `blockTable`, and every theme gets `graphicSetName` (its own name) when it is read. `setTheme` accepts the theme table as well as its name.
+
+### Angry Birds 8.0.3 drawing and queries
+
+- `createLuaAssetRenderer(owner, sprite, z)` returns an id and puts a renderer in `owner.luaAssetRenderer`: `position` (world pixels, a table with `x` and `y`), `angle`, `visible`, `alpha` and `setSprite(name)`. Every visible renderer is drawn over the world each frame, the lowest `z` first. `disposeLuaAssetRenderer(id)` removes one. 8.0.3 draws a shot bird's trajectory puffs and its `LuaAssetAnimation` frames this way; any game can use it.
+- `raycast(x1, y1, x2, y2)` returns `hit, name, px, py`: the first object on the line between the two points (physics units). Objects of collider type 9 are passed through. Without a hit it returns `false, nil, x2, y2`.
+- `drawRubberband(x1, y1, x2, y2, width, sprite)` draws one side of the sling's band in screen pixels, with the sprite stretched along the line.
+- In 8.0.3 collider type 9 ("none" in `blockTable.collider_types`) touches nothing, and `setColliderRule(9, t, true)` makes it collide with type `t` again.
+- 8.0.3's contacts call `onCollision(nameA, nameB, normalX, normalY, pointX, pointY, result)` when two objects start touching (physics units, the normal from A to B). `result.shouldDisableContact = true` turns the contact off for that step; `result.newCollisionPathParameters = {birdName = ..., afterCollisionVelocityX = ..., afterCollisionVelocityY = ...}` sets a bird's speed after the hit. `onEndContact(nameA, nameB)` follows when they part.
+- `shortenString(text, n)` cuts a name to `n` characters and adds "...". `drawSpriteWithShader(sprite, x, y, shader, ...)` draws the picture without the shader (the engine has none).
+- `native.ModernLeague.timeToMidnight()` returns `{hours, minutes, seconds}` until UTC midnight.
+- `setShaderToGameObject(name, shader)` puts a shader from `newShader` on a level object; it is kept as `objects.world[name].shader`, and the colour given with `setObjectColor` is drawn as the object's tint.
+- `setObjectAsGhostBlock(name, on)` and `setObjectAsForceAdder(name, on)` mark an object; the marks are kept as `objects.world[name].ghostBlock` and `.forceAdder`.
+- `getHash(text)` returns a number made from the text. `exportLuaTableAsJSON(table)` returns the table as JSON text. `loadTableFromFile(file, name)` reads a saved Lua table back into the global `name`.
+- `clearWorld()` removes every object of the level.
+- `updateDrawablePolygonWithVerticesAndUWCoordinates(name, ...)`, `hasDrawablePolygon(name)` and `removeDrawablePolygon(name)` keep the trail renderer's polygons by name; `addGFXEffectTrailToGameObject(name, effect)` and `removeGFXEffectFromGameObject(name)` set and clear `objects.world[name].gfxEffect`. The polygons and effects are not drawn yet.
+- 8.0.3's debug tools: `debugUtils.lua` (F fps and memory, 8 sleeping objects, Shift+D the debug console and the rest of its keys) runs every frame, and the main menu shows its QA button (the QA page, `menus/QAPopup.lua`: force-update pop-up, reset settings, open all levels, add gems). They read `cheatsEnabled` as on through a view of their own; the game's real `cheatsEnabled` stays off. `AB_NODEBUGKEYS=1` turns them off.
+- `native.ModernLeague.getServerEnvironment()` returns `"offline"`. `native.Device.getDeviceId()` returns the engine's device id, `native.Device.getAdvertisementId()` an empty string. `native.InstallData.firstInstallDate()` returns `{day, month, year, ...}` of the first start the save remembers (`settings.abFirstStart`). `dynamic.totalmemory()` returns the bytes the Lua scripts use.

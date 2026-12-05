@@ -168,6 +168,7 @@ public:
     bool ListDataFolder(const std::string& path, std::vector<std::pair<std::string, bool>>& out) override { return ab::ListDirectory(path, out); }
     // The level editor: setEditing(true) while a level is edited, saveLevel(file) writes it over the level file, the folders are made on demand.
     void SetEditing(bool on) override { editing_ = on; }
+    bool IsEditing() const override { return editing_; }
     void SaveLevel(const std::string& path) override;
     bool FindSavedLevel(const std::string& path, std::vector<uint8_t>& bytes) override;
     void CreateDirectory(const std::string& path) override;
@@ -546,10 +547,12 @@ private:
     }
     void SyncTuningOnly() { int a = 0, b = 0; SyncTuning(a, b); }
     void OnContactStarWars(PhysObject& a, PhysObject& b, ContactHandle& contact);   // 0x42f9d0
+    void OnContactClassic8(PhysObject& a, PhysObject& b, ContactHandle& contact);   // (4.6) 8.0.3: onCollision in Lua (0x10007f37c)
     class Host;                       // FrameHost: world step, Lua writes, (no audio / effects yet)
     // The persistent state set by setRenderState (0x408630): translation, scale, angle, pivot.
     struct RenderState {
         float tx = 0, ty = 0, sx = 1, sy = 1, angle = 0, pivotX = 0, pivotY = 0;
+        float lsx = 1, lsy = 1;          // (4.6) a scale in the picture's own axes, before the rotation (8.0.3 objects: scaleX / scaleY of a turned decoration)
         bool hasScalePivot = false; float spX = 0, spY = 0;   // the pivot argument of a drawing call: the scale grows from here
         bool flipX = false;              // Rio: the sprite is drawn mirrored
         float alpha = 1;                 // 2.0.0: setRenderState's 8th value and setAlpha (render state +0x40)
@@ -631,7 +634,8 @@ private:
     struct BirdFace { float wait = 1.0f + 4.0f * (std::rand() % 1000) / 1000.0f, blink = 0.0f; };
     std::map<std::string, BirdFace> birdFaces_;
 
-    struct BgLayer { float dx = 0, dy = 0; bool hidden = false;   // Lua: extra offset in screen pixels, skip the layer
+    struct BgLayer { float dx = 0, dy = 0; bool hidden = false;
+        float fixedXPos = 0; bool useFixedXPos = false;   // (4.6) 8.0.3: a still layer's own x ({sheet, sprite, speed, scale, false, x, y}: the sun at 900, the mountain at 700)   // Lua: extra offset in screen pixels, skip the layer
                      std::string sprite; float speed = 1, scale = 1; bool looping = true, hasFixedX = false; bool fillBelow = false; float fillR = 0, fillG = 0, fillB = 0, fillA = 255; float autoScroll = 0, offset = 0; bool space = false; float offX = 0, offY = 0, baseOffY = 0;
                      // Classic 4.0 themes: {rect = {r, g, b, a, relLeft, relBottom, relWidth, relHeight}} is a screen rectangle in one colour (0 to 255);
                      // the layer colour (rect colour, or the sprite tint when tintOn) is what setThemeRectColour / setThemeLayerTintColour change

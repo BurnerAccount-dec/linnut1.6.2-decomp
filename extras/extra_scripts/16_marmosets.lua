@@ -57,8 +57,10 @@ do
 
 	function M.loadRio()
 		if M.rioLoaded ~= nil then return M.rioLoaded end
-		M.rioLoaded = false
-		if blockTable == nil or blockTable.blocks == nil then return false end
+		-- (4.6) too early (no block table yet): nothing is decided, the next level load tries again. A real failure is tried at most three times
+		if blockTable == nil or blockTable.blocks == nil or blockTable.materials == nil then return false end
+		M.tries = (M.tries or 0) + 1
+		if M.tries > 3 then M.rioLoaded = false return false end
 		local f = M.folder
 		if not _G.pcall(_G.res.createSpriteSheet, f .. "/INGAME_MONKEYS_1.dat") or (_G.type(spriteExists) == "function" and not spriteExists("MONKEY_STAND_BODY_IDLE_1")) then return false end
 		_G.pcall(_G.res.createCompoSpriteSet, f .. "/INGAME_composprites.dat")
@@ -83,7 +85,16 @@ do
 				if _G.pcall(_G.res.createAudio, file, n) then haveSound[n] = true end
 			end
 		end
-		-- the materials (Rio's materials.lua) and the blocks
+		local n = M.register()
+		M.rioLoaded = n > 0
+		if not M.rioLoaded then M.rioLoaded = nil end
+		return M.rioLoaded
+	end
+	-- (4.6) the materials and blocks, put into the game's current block table. The game makes a new block table when a level or theme loads,
+	-- so this runs again whenever the table it filled is not the current one
+	function M.register()
+		if blockTable == nil or blockTable.blocks == nil then return 0 end
+		M.regTable = blockTable
 		local mats = blockTable.materials
 		if mats ~= nil then
 			mats.monkey = mats.monkey or { strength = 10, defence = 0.2, friction = 0.7, restitution = 0.05, density = 0.5, controllable = false, z_order = 14 }
@@ -106,8 +117,7 @@ do
 		if blockTable.groups ~= nil and #names > 0 then
 			blockTable.groups.marmosets = { keyUp = M.paletteKeys.up, keyDown = M.paletteKeys.down, firstIndex = 1, lastIndex = #names }
 		end
-		M.rioLoaded = #names > 0
-		return M.rioLoaded
+		return #names
 	end
 
 	-- starting animation index `a` of definition d on state s (Rio: the first one when the object is made, a chosen one later)
@@ -226,10 +236,103 @@ do
 		end
 	end
 
+	-- (4.6) a level that holds marmosets (one saved from the editor) needs their definitions before the game reads it: they are loaded right before every
+	-- level load, not at start (loading pictures while the menus start stopped the game's pause page from being made)
+	local function wrapLoad()
+		if M.wrapped or _G.type(loadLevelInternal) ~= "function" then return end
+		local original = loadLevelInternal
+		loadLevelInternal = function(...)
+			if M.rioLoaded == nil then M.loadRio() end
+			return original(...)
+		end
+		M.wrapped = true
+	end
+	wrapLoad()
+	-- (4.6) a level (one saved from the editor) that names a definition the game does not have yet: marmosets and placed portals are made on the spot,
+	-- anything else is left out with a line in the log instead of stopping the game
+	-- (4.6) a definition the game has: the blocks table hands out an empty table for a name it lacks (rawget sees none of its entries), so a
+	-- definition counts when it has a type
+	local function known(definitions, def)
+		local b = definitions.blocks[def]
+		return _G.type(b) == "table" and b.type ~= nil
+	end
+	local function wrapCreate()
+		if M.createWrapped or _G.type(createObject) ~= "function" then return end
+		local original = createObject
+		createObject = function(definitions, def, ...)
+			if definitions ~= nil and definitions.blocks ~= nil and def ~= nil and not known(definitions, def) then
+				if M.rioLoaded == nil and _G.string.find(def, "Monkey", 1, true) then M.loadRio() end
+				if M.rioLoaded and _G.string.find(def, "Monkey", 1, true) and definitions == blockTable then M.register() end
+				if def == "abPortal" and portals ~= nil and portals.ensureDef ~= nil then portals.ensureDef() end
+				if not known(definitions, def) then
+					-- the loader goes on using the object it asked for, so a stand-in is made from a block the game has and taken away right after
+					print("level: no definition " .. _G.tostring(def) .. ", object left out")
+					local stand
+					for k, b in _G.pairs(definitions.blocks) do if _G.type(b) == "table" and b.type == "box" and b.material == "wood" then stand = k break end end
+					if stand == nil then return nil end
+					local name = original(definitions, stand, ...)
+					if name ~= nil then M.leftOut = M.leftOut or {} M.leftOut[#M.leftOut + 1] = name end
+					return name
+				end
+			end
+			return original(definitions, def, ...)
+		end
+		M.createWrapped = true
+	end
+	wrapCreate()
+	-- the level loaders do not always go through loadLevelInternal: a level file that names a marmoset loads the definitions as it is read
+	if engine ~= nil and engine.on ~= nil then
+		engine.on("readFile", function(path, text)
+			if M.rioLoaded == nil and text ~= nil and _G.string.find(path, "levels", 1, true) and _G.string.find(text, "Monkey", 1, true) then M.loadRio() end
+		end)
+	end
+	-- (4.6) the level editor, as in Rio: a marmoset's size and facing are its own definitions (MonkeyStanding, _Medium, _flipped ...), so they are
+	-- swapped, not scaled, and are kept when the level is saved. On the selected marmosets: 0 the bigger one, 9 the smaller one, Shift + 9 the
+	-- mirrored one (where Rio has one). Turning them works as for any block.
+	local function variant(def, want)
+		local base, medium, flipped = def, false, false
+		if _G.string.find(base, "_flipped$") then flipped = true base = _G.string.gsub(base, "_flipped$", "") end
+		if _G.string.find(base, "_Medium$") then medium = true base = _G.string.gsub(base, "_Medium$", "") end
+		if want == "bigger" then medium = false elseif want == "smaller" then medium = true elseif want == "mirror" then flipped = not flipped end
+		local name = base .. (medium and "_Medium" or "") .. (flipped and "_flipped" or "")
+		if name ~= def and defs[name] ~= nil then return name end
+		return nil
+	end
+	function M.swap(name, want)
+		local o = objects.world[name]
+		local to = o and o.definition and variant(o.definition, want)
+		if to == nil then return nil end
+		local x, y, a = o.x, o.y, o.angle or 0
+		-- removed the way the editor removes (its entry first), and not counted as a destroyed marmoset (no death jump, no sound)
+		M.list[name] = nil
+		objects.world[name] = nil
+		removeObject(name)
+		local n = createObject(blockTable, to, nil, x, y)
+		if n ~= nil then setRotation(n, a) end
+		return n
+	end
+	local function editorKeys()
+		-- isEditing (native): the editor runs through wrappers, so currentGameMode is not updateEditor itself
+		if _G.type(isEditing) ~= "function" or not isEditing() or keyPressed == nil or selectedObjects == nil then return end
+		local want = (keyPressed["9"] and keyHold ~= nil and keyHold["SHIFT"]) and "mirror" or (keyPressed["9"] and "smaller") or ((keyPressed["0"] and not (keyHold ~= nil and keyHold["SHIFT"])) and "bigger") or nil
+		if want == nil then return end
+		for k, v in _G.pairs(selectedObjects) do
+			if v.definition ~= nil and defs[v.definition] ~= nil then
+				local n = M.swap(v.name, want)
+				if n ~= nil then selectedObjects[k] = objects.world[n] levelSaved = false end
+			end
+		end
+	end
+
 	if engine ~= nil and engine.on ~= nil then
 		engine.on("levelLoaded", function() if M.rioLoaded then M.scan() end end)
+		engine.on("update", function() if M.rioLoaded then editorKeys() end end)
 		engine.on("update", function(dt)
-			if M.rioLoaded == nil and currentGameMode ~= nil and (currentGameMode == updateGame or currentGameMode == updateEditor) then
+			wrapLoad()
+			wrapCreate()
+			if M.rioLoaded and (M.regTable ~= blockTable or (blockTable ~= nil and blockTable.blocks ~= nil and not known(blockTable, "MonkeyStanding"))) then M.register() end
+			if M.leftOut ~= nil then for _, n in _G.ipairs(M.leftOut) do if objects.world[n] ~= nil then _G.pcall(removeObject, n) end end M.leftOut = nil end
+			if M.rioLoaded == nil and objects ~= nil and objects.world ~= nil and _G.next(objects.world) ~= nil then   -- (4.6) as soon as a level (or the editor's level) has objects: the editor's game mode is not always updateEditor itself
 				if M.loadRio() then M.scan() end     -- in a level only: loading pictures while the menus start stopped the game's pause page from being made
 			end
 			if not M.enabled or not M.rioLoaded or objects == nil or objects.world == nil then return end
@@ -265,6 +368,7 @@ do
 		engine.on("objectRemoved", function(name)
 			local s = M.list[name]
 			if s == nil then return end
+			if _G.type(isEditing) == "function" and isEditing() then M.list[name] = nil return end   -- removed in the level editor: no death, no count
 			M.list[name] = nil
 			if s.sound ~= nil then _G.pcall(_G.res.stopAudio, s.sound) end
 			if s.dying then return end     -- a death stand-in leaving

@@ -87,6 +87,7 @@ public:
     virtual void SetMouseWheelSimulation(bool on) { (void)on; }
     virtual bool MouseClickSetsTouchCount() { return true; }
     virtual void SetEditing(bool on) { (void)on; }
+    virtual bool IsEditing() const { return false; }   // (4.6) isEditing(): the state setEditing gave
     virtual void SetGameOn(bool on) { (void)on; }
 
     // ---- files. appData: true = user-data folder, false = install folder (to confirm)

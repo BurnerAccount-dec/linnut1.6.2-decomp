@@ -33,7 +33,7 @@ constexpr float kGravityX = 0.0f;
 constexpr float kGravityY = 20.0f;       // +y is down in this game
 
 // The Box2D version a world was built with.
-enum class Box2DVersion { V21, V22 };
+enum class Box2DVersion { V21, V22, V23 };   // V23 (4.6): Angry Birds 8.0.3
 
 struct PhysObject;
 
@@ -290,6 +290,7 @@ public:
     void SetCollisionEnabled(const std::string& n, bool on);
     // Collider types: every object has one (0 by default) and colliderRules_[a][b] says whether types a and b collide. All pairs collide,
     // except the ghost type (5), which only meets birds (3) and the eagle (1). Scripts change the pairs with setColliderRule.
+    int fixedIterations = 0;   // (4.7) when set, every step uses this many velocity and position iterations (the game's own exe count)
     enum { kColliderTypes = 16 };
     void SetColliderType(const std::string& n, int type);
     int ColliderType(const std::string& n) const;
@@ -412,5 +413,6 @@ std::unique_ptr<PhysicsWorld> MakePhysicsWorld(Box2DVersion version);
 // One per Box2D version, defined in physics_world_b2.cpp
 std::unique_ptr<PhysicsWorld> MakePhysicsWorld21();
 std::unique_ptr<PhysicsWorld> MakePhysicsWorld22();
+std::unique_ptr<PhysicsWorld> MakePhysicsWorld23();
 
 }  // namespace ab

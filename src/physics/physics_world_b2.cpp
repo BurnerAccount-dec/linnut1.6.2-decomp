@@ -12,7 +12,11 @@
 #include "physics/physics_world.h"
 #include "physics/polygon_decompose.h"
 
-#ifdef AB_BOX2D_V22
+#if defined(AB_BOX2D_V23)   // (4.6) Box2D 2.3.0 (Angry Birds 8.0.3): the 2.2 code, with what 2.3 changed under AB_BOX2D_V23
+#define AB_B2_NAMESPACE box2d_v23
+#define AB_B2_VERSION Box2DVersion::V23
+#define AB_MAKE_WORLD MakePhysicsWorld23
+#elif defined(AB_BOX2D_V22)
 #define AB_B2_NAMESPACE box2d_v22
 #define AB_B2_VERSION Box2DVersion::V22
 #define AB_MAKE_WORLD MakePhysicsWorld22
@@ -20,6 +24,18 @@
 #define AB_B2_NAMESPACE box2d_v21
 #define AB_B2_VERSION Box2DVersion::V21
 #define AB_MAKE_WORLD MakePhysicsWorld21
+#endif
+
+// Box2D 2.3 asks whether a force or impulse wakes the body (the 2.1 and 2.2 calls always did), names a polygon's vertex count m_count, and
+// takes the world's sleeping as a setting (SetAllowSleeping) instead of a constructor argument
+#ifdef AB_BOX2D_V23
+#define AB_B2_WAKE , true
+#define AB_B2_VERTEX_COUNT m_count
+#define AB_B2_WORLD_ARGS(g, sleep) (g)
+#else
+#define AB_B2_WAKE
+#define AB_B2_VERTEX_COUNT m_vertexCount
+#define AB_B2_WORLD_ARGS(g, sleep) (g), (sleep)
 #endif
 
 namespace ab {
@@ -77,8 +93,8 @@ public:
         b2Vec2 p = b_->GetLocalPoint(b2Vec2(wx, wy));
         lx = p.x; ly = p.y;
     }
-    void ApplyImpulse(float ix, float iy, float px, float py) override { Wake("ApplyImpulse"); b_->ApplyLinearImpulse(b2Vec2(ix, iy), b2Vec2(px, py)); }
-    void ApplyForce(float fx, float fy, float px, float py) override { Wake("ApplyForce"); b_->ApplyForce(b2Vec2(fx, fy), b2Vec2(px, py)); }
+    void ApplyImpulse(float ix, float iy, float px, float py) override { Wake("ApplyImpulse"); b_->ApplyLinearImpulse(b2Vec2(ix, iy), b2Vec2(px, py) AB_B2_WAKE); }
+    void ApplyForce(float fx, float fy, float px, float py) override { Wake("ApplyForce"); b_->ApplyForce(b2Vec2(fx, fy), b2Vec2(px, py) AB_B2_WAKE); }
     void SetRestitution(float r) override { for (b2Fixture* f = b_->GetFixtureList(); f; f = f->GetNext()) f->SetRestitution(r); }
     void SetFriction(float f) override { for (b2Fixture* fx = b_->GetFixtureList(); fx; fx = fx->GetNext()) fx->SetFriction(f); }
     void ResizeCircle(float r) override {
@@ -139,7 +155,7 @@ public:
             out.emplace_back();
             if (f->GetType() != b2Shape::e_polygon) continue;
             const b2PolygonShape* p = static_cast<const b2PolygonShape*>(f->GetShape());
-            for (int i = 0; i < p->m_vertexCount; i++) { out.back().push_back(p->m_vertices[i].x); out.back().push_back(p->m_vertices[i].y); }
+            for (int i = 0; i < p->AB_B2_VERTEX_COUNT; i++) { out.back().push_back(p->m_vertices[i].x); out.back().push_back(p->m_vertices[i].y); }
         }
     }
     // Stella objectAndTrackOverlap (0x3e5e4): an open chain through the points (world coordinates, identity transform) against the
@@ -269,7 +285,7 @@ float RelativeAngle(const b2Body* a, const b2Body* b) {
 
 class Impl : public PhysicsWorld, public b2ContactListener, public b2ContactFilter, public b2DestructionListener {
 public:
-    Impl() : world_(b2Vec2(kGravityX, kGravityY), true) {
+    Impl() : world_(AB_B2_WORLD_ARGS(b2Vec2(kGravityX, kGravityY), true)) {
         world_.SetWarmStarting(std::getenv("AB_NOWARM") == nullptr);
         world_.SetContinuousPhysics(std::getenv("AB_NOCCD") == nullptr);   // the exe runs with continuous collision on (world flag at +0x19255 is set to 1 and never cleared); AB_NOCCD=1 turns it off for testing
         world_.SetContactListener(this);
@@ -314,6 +330,7 @@ public:
         // the scripts' own counts are used as they come.
         static const char* vi = std::getenv("AB_VELITERS"); static const char* pi = std::getenv("AB_POSITERS");   // test overrides
         if (vi) velocityIterations = std::atoi(vi);
+        if (fixedIterations > 0 && !vi && !pi) velocityIterations = positionIterations = fixedIterations;
         if (pi) positionIterations = std::atoi(pi);
 #ifdef AB_BOX2D_V22
         b2_velocityThresholdV22 = Tn("solver.velocityThreshold", 1.0f); b2_maxLinearCorrectionV22 = Tn("solver.maxLinearCorrection", 0.2f);
@@ -346,7 +363,7 @@ public:
         PhysObject* o = Find(bird);
         if (!o || !o->pbody) return false;
         b2Body* src = BodyOf(o);
-        b2World scratch(world_.GetGravity(), true);
+        b2World scratch(AB_B2_WORLD_ARGS(world_.GetGravity(), true));
         b2BodyDef bd; bd.type = b2_dynamicBody; bd.position = start ? b2Vec2(start[0], start[1]) : src->GetPosition(); bd.angle = src->GetAngle();
         bd.linearDamping = src->GetLinearDamping(); bd.angularDamping = src->GetAngularDamping(); bd.bullet = true;
         b2Body* bb = scratch.CreateBody(&bd);
@@ -360,7 +377,7 @@ public:
         const float bodyR = o->pbody->ShapeRadius();
         const b2Vec2 worldG = world_.GetGravity();
         for (int i = 0; i < steps; i++) {
-            if (force) bb->ApplyForce(b2Vec2(force[0], force[1]), bb->GetWorldCenter());
+            if (force) bb->ApplyForce(b2Vec2(force[0], force[1]), bb->GetWorldCenter() AB_B2_WAKE);
             // v3.3: inside a gravity area the bird accelerates by the area's gravity instead of the world's (what setObjectGravity does in the real world, as a script's sensor zone uses it)
             for (int z = 0; z < zoneCount; z++) {
                 const float* a = zones + z * 5;
@@ -368,7 +385,7 @@ public:
                 float dx = p0.x - a[0], dy = p0.y - a[1], reach = a[2] + bodyR;
                 if (dx * dx + dy * dy < reach * reach) {
                     float m = bb->GetMass();
-                    bb->ApplyForce(b2Vec2(m * (a[3] - worldG.x), m * (a[4] - worldG.y)), bb->GetWorldCenter());
+                    bb->ApplyForce(b2Vec2(m * (a[3] - worldG.x), m * (a[4] - worldG.y)), bb->GetWorldCenter() AB_B2_WAKE);
                     break;
                 }
             }

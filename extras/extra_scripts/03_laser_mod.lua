@@ -106,7 +106,8 @@ do
 
 	local function endSlowMotion()
 		if savedSpeed ~= nil then
-			physicsSpeedFactor = savedSpeed   -- (4.6) 1, not nil (see 10_stella_abilities.lua, setMult)
+			-- (4.6) only if the speed is still the laser's own; a speed below 1 it found was another mod's slow-down (Stella's), which has ended by now: 1
+			if physicsSpeedFactor == laserMod.slowFactor then physicsSpeedFactor = (savedSpeed >= 1) and savedSpeed or 1 end
 			savedSpeed = nil
 		end
 		beam = nil

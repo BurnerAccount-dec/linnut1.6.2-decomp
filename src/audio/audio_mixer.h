@@ -35,7 +35,7 @@ struct AudioClip {
     std::vector<int16_t> samples;     // interleaved
 };
 
-// WAV (PCM) or MP3, decided by the extension. The clip is converted to 16 bit; false with a message on failure.
+// WAV (PCM) or MP3, decided by the extension, or Ogg Vorbis (by its "OggS" start). The clip is converted to 16 bit; false with a message on failure.
 bool LoadAudioClip(const std::string& path, AudioClip& out, std::string* error);
 
 class AudioMixer {

@@ -88,7 +88,13 @@ do
 	------------------------------------------------ the game's time: Stella's setDeltaTimeMultiplier is the engine's gameSpeedFactor
 	local function getMult() return physicsSpeedFactor or 1 end
 	local speedBack = nil      -- (4.6) the game's speed easing back to normal after Stella's ability: { from, t, d }
-	local function setMult(m) speedBack = nil physicsSpeedFactor = m end   -- (4.6) 1, not nil: a game whose own code turns a missing value into 0 froze the world when it was given back      -- (4.2) the physics' speed only: animations, the menus and the scripts' own clocks keep their pace
+	local owned = nil          -- (4.6) the last speed Stella's abilities set: a speed left below 1 that is still theirs is eased back (see the update)
+	local function setMult(m)
+		speedBack = nil
+		if stellaMod.debugSpeed and m ~= physicsSpeedFactor then print("stella: physicsSpeedFactor " .. _G.tostring(physicsSpeedFactor) .. " -> " .. _G.tostring(m) .. "\n" .. _G.debug.traceback("", 2)) end
+		physicsSpeedFactor = m
+		owned = m
+	end   -- (4.6) 1, not nil: a game whose own code turns a missing value into 0 froze the world when it was given back      -- (4.2) the physics' speed only: animations, the menus and the scripts' own clocks keep their pace
 	local function easeBack(d)   -- (4.6) back to normal speed over d seconds of real time instead of at once
 		local m = getMult()
 		predictSlowed = false      -- the slow-down near a collision is over too: it would set the speed back at once
@@ -134,7 +140,10 @@ do
 			local o = objects.world[h.name]
 			-- (4.6) the level's ground ("ground" or "Ground", no sprite) counts even when the game keeps it under another key of objects.world or none
 			h.ground = _G.string.lower(h.name or "") == "ground" or (o ~= nil and (matOf(o) == "staticGround" or o.definition == "Ground"))
-			if h.name ~= skip and (h.ground or (o ~= nil and not ignored(h.name) and not isBirdObj(o))) then out[#out + 1] = h end
+			-- (4.6) the Christmas tree's baubles never touch the bird (11_christmas_slingshot.lua), so they neither slow the game down nor stop a ray
+			local bauble = _G.string.find(h.name or "", "_xmasBall_", 1, true) ~= nil or (o ~= nil and matOf(o) == "xmasSlingshotAmmunition")
+			if bauble then h = nil end
+			if h ~= nil and h.name ~= skip and (h.ground or (o ~= nil and not ignored(h.name) and not isBirdObj(o))) then out[#out + 1] = h end
 		end
 		return out
 	end
@@ -353,6 +362,9 @@ do
 		S.hl = newHighlighter(c.color, c.lightness, c.speed)
 		i.lastChance = false
 		setMult(c.aimingSlowmo)
+		-- (4.6) she hangs where she is while aiming: without gravity. With it, every frame of the speed-up at the end of a long hold let her sink a little
+		-- before her speed was zeroed again, so she drifted slowly downwards before jumping
+		setObjectGravity(name, 0, 0)
 	end
 	local function stellaUpdate(o, dt, realDt)
 		local c = stellaMod.stella
@@ -371,7 +383,22 @@ do
 				if q.name ~= nil and objects.world[q.name] ~= nil and (objects.world[q.name].mass or 0) > 0 then set[q.name] = 1 end
 			end
 			setBlocks(S.hl, set)
-			setVelocity(name, 0, 0)
+			-- (4.6) she hangs where the hold began. Only stopping her each frame let gravity pull her a little every step, which showed once the speed-up
+			-- brought the world back to full speed: she sank slowly before she jumped
+			-- while the world is stopped (aimDurationStable) she hangs where the hold began; when it speeds back up (aimDurationSpeedUp) she flies on with the
+			-- speed she had, slowly at first and faster with the world, and jumps once the world is back at full speed
+			if S.holdX == nil then
+				local _, vx, vy = getVelocity(name)
+				S.holdX, S.holdY, S.holdVX, S.holdVY = o.x, o.y, vx or 0, vy or 0
+			end
+			if S.aimTimer < c.aimDurationStable or c.aimDurationSpeedUp == 0 then
+				setPosition(name, S.holdX, S.holdY)
+				setVelocity(name, 0, 0)
+			elseif not S.flyingOn then
+				S.flyingOn = true
+				setVelocity(name, S.holdVX, S.holdVY)
+				resetObjectGravity(name)       -- she falls again as the world speeds up (her jump takes gravity off once more)
+			end
 			if done or S.release then S.release = nil stellaActivate(o) end
 		elseif S.phase == "jump" then
 			S.u = min(1, S.u + S.speed * realDt)
@@ -993,7 +1020,27 @@ do
 			physicsSpeedFactor = p < 1 and (speedBack.from + (1 - speedBack.from) * (1 - cos(p * pi * 0.5))) or 1
 			if p >= 1 then speedBack = nil end
 		end
+		-- (4.6) nothing of Stella's is running (no ability, no ease, no slow-down before a collision, no last chance) but the world is still at a speed she set:
+		-- give it back (a speed someone else set, such as the laser mod's, is left alone)
+		if S == nil and speedBack == nil and not predictSlowed and owned ~= nil and owned < 1 and physicsSpeedFactor == owned then
+			local waiting = false
+			for _, inf in _G.pairs(infos) do if inf.lastChance then waiting = true end end
+			if not waiting then
+				if stellaMod.debugSpeed then print("stella: a speed of " .. _G.tostring(owned) .. " was left behind, easing it back") end
+				easeBack(stellaMod.stella.speedBackDuration)
+				owned = nil
+			end
+		end
 		updateHighlighters(realDt)
+		if stellaMod.debugPhases then      -- (4.6) prints every change of phase with the real time since the ability started and the world's speed
+			local ph = S ~= nil and (S.kind .. ":" .. _G.tostring(S.phase)) or "none"
+			if ph ~= stellaMod._lastPhase then
+				stellaMod._t0 = (S ~= nil and stellaMod._lastPhase == "none") and 0 or stellaMod._t0
+				print("stella: " .. _G.string.format("%.2f", stellaMod._t0 or 0) .. "s " .. _G.tostring(stellaMod._lastPhase) .. " -> " .. ph .. " (speed " .. _G.tostring(physicsSpeedFactor) .. ")")
+				stellaMod._lastPhase = ph
+			end
+			stellaMod._t0 = (stellaMod._t0 or 0) + realDt
+		end
 		if S ~= nil then
 			local o = objects.world ~= nil and objects.world[S.bird] or nil
 			if o == nil or currentGameMode ~= updateGame then

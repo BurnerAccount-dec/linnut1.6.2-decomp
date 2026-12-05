@@ -37,6 +37,7 @@ struct CompoPart { std::string sprite; int x = 0, y = 0; float fx = 0, fy = 0, s
 struct CompoSprite {
     std::string name;
     std::vector<CompoPart> parts;
+    bool topFirst = false;   // (4.6) a .compo.json (Seasons 6.6.2, 8.0.3) lists its top part first (BUTTON_SFX_OFF: the cross, then the button), so it is drawn from the last part up
 };
 
 // Parses a *_composprites.dat file image.
@@ -46,6 +47,8 @@ bool ParseCompoSpriteSet(const std::vector<uint8_t>& bytes, std::vector<CompoSpr
 // sprite (40 byte header, then the pixels with their extruded border). Loading the sheet's json builds the atlas; this returns it
 // for the path "<folder>/<meta image>" (nullptr when that file is not a stream sheet).
 const Image* StreamAtlas(const std::string& path);
+// Reads a NAME.sheet.json (and, for a stream sheet, decodes its atlas).
+bool ParseSheetJson(const std::string& file, SpriteSheet& out, std::string* error);
 
 // Parses a .dat file image. Returns false (with a reason in *error) if it is malformed.
 bool ParseSpriteSheet(const std::vector<uint8_t>& bytes, SpriteSheet& out, std::string* error);

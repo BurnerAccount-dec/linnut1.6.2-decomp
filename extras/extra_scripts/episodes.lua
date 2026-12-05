@@ -126,7 +126,7 @@ if _G.type(episodes) == "table" and _G.type(createMenuPages) == "function" then
 			end
 		end
 		for s = 1, 6 do
-			if page == env[slots[s].page] then
+			if page ~= nil and page == env[slots[s].page] then   -- (4.6) no page (a level loaded from the editor): nil == nil matched before
 				-- the places of a world that has fewer levels than its page are left empty
 				for i = page.firstLevelIndex, #page.items do
 					if page.items[i].pageIndex ~= nil and page.items[i].filename == nil then

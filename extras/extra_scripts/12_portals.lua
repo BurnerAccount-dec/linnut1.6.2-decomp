@@ -9,6 +9,15 @@
 -- or give a block the table in its definition / entry:   objects.world.PortalA.portal = { target = "PortalB", delay = 0.2, minSpeedOut = 5 }   then portals.scan()
 -- portals.unlink(name) removes a portal. portals.enabled = false switches them off.
 --
+-- (4.6) Portals placed in the level editor (the last block of the "extras" palette) or with O while playing are paired by name order (abPortal_1 with
+-- abPortal_2, abPortal_3 with abPortal_4 ...). To link them your own way, per level (it is kept when the level is saved, as it goes by names):
+--     portals.levels["Level1"] = {
+--         abPortal_1 = { target = "abPortal_3", oneWay = true, delay = 0.5, minSpeedOut = 8 },   -- in at 1, out at 3, not back
+--         abPortal_3 = { target = "abPortal_1", colour = "orange" },                              -- a way back, drawn orange
+--     }
+-- Put it in a file of its own loaded with loadScripts in config.lua, or at the end of this one.
+-- Or in the level editor: select one portal and its page (top right) sets these with the mouse; they are saved in the user data (portal_links.lua).
+--
 -- A portal's front is the side its angle points to, plus a half turn (the exe's "entry angle"). An object that touches a portal and moves into it is taken
 -- through once it has passed the portal's hole point (0.3 of its width in front of the centre): it comes out of the partner at the same distance and angle
 -- (mirrored when the two portals face each other), its speed turned the same way (the entry axis mirrored when they face each other, the heading turned when
@@ -21,6 +30,7 @@ portals = {
 	delay = 0.2,          -- seconds hidden at the exit (the material's portalDelay)
 	minSpeedOut = 5,      -- the least speed at the exit (the material's portalMinSpeedOut)
 	list = {},            -- name = { target =, delay =, minSpeedOut = }
+	levels = {},          -- (4.6) levels[levelName][portalName] = { target =, oneWay =, delay =, minSpeedOut =, colour = } (see pairPlaced)
 }
 
 do
@@ -39,6 +49,8 @@ do
 		P.list[a] = { target = b, delay = options.delay or P.delay, minSpeedOut = options.minSpeedOut or P.minSpeedOut }
 		if not options.oneWay then P.list[b] = { target = a, delay = options.delay or P.delay, minSpeedOut = options.minSpeedOut or P.minSpeedOut } end
 		for _, n in ipairs({ a, b }) do local e = entry(n); if e then e.collisionEnabled = false end end
+		-- (4.6) each link remembers the object it was made for: a reload (the editor's playtest) makes new objects under the same names
+		for _, n in ipairs({ a, b }) do if P.list[n] ~= nil then P.list[n].obj = entry(n) end end
 		-- (4.6) Seasons 4.1.0's portal pictures when the game has them: data/portals/INGAME_PORTAL_ASSETS_1.sheet.json and .pvr (from Seasons 4.1.0's
 		-- data/images/common_ios); the first portal is blue, the second orange. options.sprites = false (or portals.sprites = false) keeps the blocks' own pictures
 		if options.sprites ~= false and P.sprites ~= false then
@@ -116,7 +128,9 @@ do
 	end
 
 	engine.on("update", function(dt)
-		if not P.enabled or objects.world == nil or currentGameMode ~= updateGame then return end
+		-- (4.6) every mode but the level editor itself: the editor's playtest (Shift+P) does not run under updateGame
+		if not P.enabled or objects.world == nil then return end
+		if type(isEditing) == "function" and isEditing() then return end
 		-- objects that touch a portal
 		for pname, p in pairs(P.list) do
 			local pe = entry(pname)
@@ -150,7 +164,7 @@ do
 				t.timer = t.timer - dt
 				if t.timer <= 0 then finish(oname, t) end
 			else
-				local vx, vy = getVelocity(oname)
+				local _, vx, vy = getVelocity(oname)   -- (4.6) getVelocity gives the speed first, then x and y: the speed was taken for x before
 				vx, vy = vx or 0, vy or 0
 				local speed = sqrt(vx * vx + vy * vy)
 				local go = false
@@ -179,6 +193,231 @@ do
 		end
 	end)
 
-	engine.on("levelLoaded", function() transfers = {}; exited = {}; P.scan() end)
+	-- (4.6) placing portals while playing: portals.key (O) puts a portal at the cursor; the next press puts its partner and links the two.
+	-- portals.place(x, y [, angle]) does the same from a script and returns the new portal's name. portals.size = { width, height } in physics units.
+	P.key = P.key or "O"
+	P.size = P.size or { 0.6, 2.4 }
+	local pending = nil
+	function P.ensureDef()   -- (4.6) the definition of placed portals (abPortal); also used when a saved level holds them
+		if blockTable == nil or blockTable.blocks == nil then return false end
+		if P.sheetLoaded == nil then
+			P.sheetLoaded = _G.pcall(_G.res.createSpriteSheet, "portals/INGAME_PORTAL_ASSETS_1.sheet.json") and (type(spriteExists) ~= "function" or spriteExists("BLUEPORTAL_1"))
+		end
+		if blockTable.blocks.abPortal == nil or blockTable.blocks.abPortal.type == nil then   -- (the blocks table can hand out an empty table for a name it lacks)
+			local mat
+			for _, m in ipairs({ "immovable", "static", "rock", "stone", "wood" }) do if blockTable.materials ~= nil and blockTable.materials[m] ~= nil then mat = m break end end
+			-- the game sizes a box by its sprite: Seasons' portal picture when it is there, else the first block picture of the game's own
+			local sprite = P.sheetLoaded and "BLUEPORTAL_1" or nil
+			if sprite == nil then for _, b in pairs(blockTable.blocks) do if b.type == "box" and b.sprite ~= nil and b.material == "wood" then sprite = b.sprite break end end end
+			blockTable.blocks.abPortal = { type = "box", width = P.size[1], height = P.size[2], material = mat, z_order = 20, sprite = sprite }
+		end
+		return true
+	end
+	function P.place(x, y, angle)
+		if not P.ensureDef() then return nil end
+		local ok, name = _G.pcall(createObject, blockTable, "abPortal", nil, x, y)
+		if not ok or name == nil or objects.world[name] == nil then return nil end
+		if type(setBodyType) == "function" then setBodyType(name, "static") end
+		if angle then setRotation(name, angle) end
+		if pending ~= nil and objects.world[pending] ~= nil then
+			-- (4.6) the partner faces the other way, as the game's own portal pairs do: what goes into one comes out of the other moving on, not
+			-- thrown back (portals that face the same way send it back the way it came, as in Seasons)
+			if angle == nil then setRotation(name, ((objects.world[pending] or {}).angle or 0) + pi) end
+			P.link(pending, name)
+			pending = nil
+		else
+			pending = name
+			if P.sheetLoaded then setSprite(name, "BLUEPORTAL_1") end
+		end
+		return name
+	end
+	-- (4.6) the level editor: the portal is the last block of the "extras" palette. Portals placed there (or saved in a level) are linked in pairs
+	-- by name order: the first with the second, the third with the fourth ... The game makes a new block table when a level loads, so the portal
+	-- is put into each new one
+	local regTable = nil
+	function P.addToPalette()
+		if blockTable == nil or blockTable.groups == nil or blockTable.groups.extras == nil or not P.ensureDef() then return end
+		regTable = blockTable
+		local g, b = blockTable.groups.extras, blockTable.blocks.abPortal
+		if b.group ~= "extras" then
+			b.group = "extras"
+			b.groupIndex = (g.lastIndex or 0) + 1
+			g.lastIndex = b.groupIndex
+		end
+	end
+	local function pairPlaced()
+		if P.loadLinks then P.loadLinks() end   -- the links saved from the editor's portal page apply in play too
+		local free = {}
+		for name, e in pairs(objects.world) do
+			if type(e) == "table" and e.definition == "abPortal" and P.list[name] == nil and name ~= pending then free[#free + 1] = name end
+		end
+		-- (4.6) portals.levels[levelName][portalName] = { target =, oneWay =, delay =, minSpeedOut =, colour = "blue" or "orange" }: a level's own links,
+		-- by the names the editor gave the portals (abPortal_1, abPortal_2 ...). Portals named there are linked that way; the rest are paired by name order
+		local custom = P.levels ~= nil and levelName ~= nil and P.levels[levelName] or nil
+		if custom ~= nil then
+			local rest = {}
+			local targets = {}
+			for _, c in pairs(custom) do if c.target ~= nil then targets[c.target] = true end end
+			for _, n in ipairs(free) do
+				local c = custom[n]
+				if c ~= nil and c.target ~= nil and objects.world[c.target] ~= nil then
+					if type(setBodyType) == "function" then setBodyType(n, "static") setBodyType(c.target, "static") end
+					P.link(n, c.target, { oneWay = c.oneWay, delay = c.delay, minSpeedOut = c.minSpeedOut })
+					if P.sheetLoaded then setSprite(n, c.colour == "orange" and "ORANGEPORTAL_1" or "BLUEPORTAL_1") end
+				elseif c == nil and not targets[n] then   -- a portal named only as a target is left for its link, not paired with another
+					rest[#rest + 1] = n
+				end
+			end
+			free = rest
+		end
+		if #free < 2 then return end
+		_G.table.sort(free)
+		for k = 1, #free - 1, 2 do
+			for _, n in ipairs({ free[k], free[k + 1] }) do if type(setBodyType) == "function" then setBodyType(n, "static") end end
+			local a1, a2 = objects.world[free[k]].angle or 0, objects.world[free[k + 1]].angle or 0
+			if _G.math.abs(a1 - a2) < 0.01 then setRotation(free[k + 1], a1 + pi) end   -- placed facing the same way: the second is turned to face the first (see place)
+			P.link(free[k], free[k + 1])
+			if P.sheetLoaded then setSprite(free[k], "BLUEPORTAL_1") setSprite(free[k + 1], "ORANGEPORTAL_1") end   -- the pair's colours, also after a reload (playtest)
+		end
+	end
+	engine.on("update", function()
+		if regTable ~= blockTable then P.addToPalette() end
+		-- links whose object was replaced (same name, new object) are dropped, so the new portals are paired, made static and coloured again
+		if objects ~= nil and objects.world ~= nil then
+			for n, l in pairs(P.list) do if l.obj ~= nil and objects.world[n] ~= l.obj then P.list[n] = nil end end
+		end
+		if objects ~= nil and objects.world ~= nil then pairPlaced() end
+	end)
+	engine.on("update", function()
+		if keyPressed == nil or not keyPressed[P.key] or currentGameMode ~= updateGame then return end
+		if cursor == nil then return end
+		local x, y
+		if type(screenToPhysicsTransform) == "function" then x, y = screenToPhysicsTransform(cursor.x, cursor.y) else return end
+		P.place(x, y)
+	end)
+
+	-- (4.6) the portal page of the level editor, as the joint page: select one placed portal and the page shows its link. Click the buttons to choose
+	-- where it leads (< and >: the other portals of the level, or "paired by name"), one way or both, the delay, the least exit speed and its colour.
+	-- The choices are portals.levels[levelName] (see pairPlaced) and are saved in the user data (portal_links.lua), so they stay with the level.
+	local linksFile = "portal_links.lua"
+	local function loadLinks()
+		if P.linksLoaded then return end
+		P.linksLoaded = true
+		if type(checkForPersistentFile) == "function" and checkForPersistentFile(linksFile) and type(loadPersistentFileWrapper) == "function" then
+			local ok, t = _G.pcall(loadPersistentFileWrapper, linksFile)
+			if ok and type(t) == "table" and type(t.abPortalLinks) == "table" then t = t.abPortalLinks end   -- the file's table, or the one it defines
+			if ok and type(t) == "table" then for lv, links in pairs(t) do if P.levels[lv] == nil then P.levels[lv] = links end end end
+		end
+	end
+	P.loadLinks = loadLinks
+	local function saveLinks()
+		abPortalLinks = P.levels   -- a global of the game (savePersistentLuaFile reads the game's globals)
+		if type(savePersistentLuaFile) == "function" then _G.pcall(savePersistentLuaFile, linksFile, "abPortalLinks") end
+	end
+	local page = { buttons = {} }
+	local function selectedPortal()
+		if type(isEditing) ~= "function" or not isEditing() or selectedObjects == nil or #selectedObjects ~= 1 then return nil end
+		local o = selectedObjects[1]
+		if o ~= nil and o.definition == "abPortal" and objects.world[o.name] ~= nil then return o.name end
+		return nil
+	end
+	local function others(name)
+		local list = {}
+		for n, e in pairs(objects.world) do if type(e) == "table" and e.definition == "abPortal" and n ~= name then list[#list + 1] = n end end
+		_G.table.sort(list)
+		return list
+	end
+	local function setting(name)
+		P.levels[levelName] = P.levels[levelName] or {}
+		return P.levels[levelName][name]
+	end
+	local function change(name, f)
+		P.levels[levelName] = P.levels[levelName] or {}
+		local c = P.levels[levelName][name] or { delay = P.delay, minSpeedOut = P.minSpeedOut }
+		f(c)
+		P.levels[levelName][name] = c.target ~= nil and c or nil
+		P.list = {}            -- everything is paired again on the next frame, with the new links
+		saveLinks()
+		levelSaved = false
+	end
+	local function clickOn(b, x, y) return x >= b[1] and x <= b[3] and y >= b[2] and y <= b[4] end
+	-- returns true when the click was the page's (the editor then ignores it)
+	function P.editorUpdate(dt)
+		loadLinks()
+		local name = selectedPortal()
+		page.name = name
+		if name == nil or keyPressed == nil or not (keyPressed["LBUTTON"] or keyReleased["LBUTTON"] or (keyHold and keyHold["LBUTTON"])) then return false end
+		local x, y = cursor.x, cursor.y
+		if page.box == nil or not clickOn(page.box, x, y) then return false end
+		if keyPressed["LBUTTON"] then
+			for id, b in pairs(page.buttons) do
+				if clickOn(b, x, y) then
+					local list = others(name)
+					if id == "prev" or id == "next" then
+						change(name, function(c)
+							local i = 0
+							for k, n in ipairs(list) do if n == c.target then i = k end end
+							i = i + (id == "next" and 1 or -1)
+							if i > #list then i = 0 elseif i < 0 then i = #list end
+							c.target = list[i]
+						end)
+					elseif id == "oneWay" then change(name, function(c) c.oneWay = not c.oneWay or nil end)
+					elseif id == "delayDown" then change(name, function(c) c.delay = _G.math.max(0, (c.delay or P.delay) - 0.1) end)
+					elseif id == "delayUp" then change(name, function(c) c.delay = (c.delay or P.delay) + 0.1 end)
+					elseif id == "speedDown" then change(name, function(c) c.minSpeedOut = _G.math.max(0, (c.minSpeedOut or P.minSpeedOut) - 1) end)
+					elseif id == "speedUp" then change(name, function(c) c.minSpeedOut = (c.minSpeedOut or P.minSpeedOut) + 1 end)
+					elseif id == "colour" then change(name, function(c) c.colour = c.colour ~= "orange" and "orange" or "blue" end)
+					end
+				end
+			end
+		end
+		return true
+	end
+	function P.editorDraw()
+		local name = page.name
+		if name == nil then page.box = nil return end
+		local w, h = screenWidth, screenHeight
+		local pw, rowH = w * 0.3, h * 0.055
+		local x1, y1 = w - pw - w * 0.02, h * 0.12
+		local rows = 6
+		local x2, y2 = x1 + pw, y1 + rowH * (rows + 0.5)
+		page.box, page.buttons = { x1, y1, x2, y2 }, {}
+		setRenderState(0, 0, 1, 1, 0, 0, 0, 1)
+		-- a rounded panel: the border colour a little larger, the panel over it
+		local rad = rowH * 0.45
+		drawRoundRect(x1 - 2, y1 - 2, x2 + 2, y2 + 2, rad + 2, 0.47, 0.7, 1, 1)
+		drawRoundRect(x1, y1, x2, y2, rad, 0.08, 0.1, 0.16, 0.92)
+		-- the game's own small font (1.6.2 loads FONT_BASIC from data/fonts/pc_build; fontBasic is the variable of later games)
+		if fontBasic ~= nil then _G.res.useFont(fontBasic) else _G.pcall(_G.res.useFont, "FONT_BASIC") end
+		local c = setting(name) or {}
+		local function row(i, label, value, minus, plus)
+			local ry = y1 + rowH * (i - 0.5)
+			_G.res.drawString("", label, x1 + w * 0.01, ry, "VCENTER", "LEFT")
+			if value ~= nil then _G.res.drawString("", value, x1 + pw * 0.66, ry, "VCENTER", "HCENTER") end
+			local bw = rowH * 0.8
+			if minus then
+				local b = { x1 + pw * 0.43, ry - bw / 2, x1 + pw * 0.43 + bw, ry + bw / 2 }
+				page.buttons[minus] = b
+				drawRoundRect(b[1], b[2], b[3], b[4], bw * 0.25, 0.25, 0.3, 0.45, 1)
+				_G.res.drawString("", "<", (b[1] + b[3]) / 2, ry, "VCENTER", "HCENTER")
+			end
+			if plus then
+				local b = { x2 - w * 0.01 - bw, ry - bw / 2, x2 - w * 0.01, ry + bw / 2 }
+				page.buttons[plus] = b
+				drawRoundRect(b[1], b[2], b[3], b[4], bw * 0.25, 0.25, 0.3, 0.45, 1)
+				_G.res.drawString("", ">", (b[1] + b[3]) / 2, ry, "VCENTER", "HCENTER")
+			end
+		end
+		row(1, "Portal " .. name)
+		row(2, "Exit", c.target and ("no. " .. (c.target:match("_(%d+)$") or c.target)) or "auto", "prev", "next")   -- short, to fit between the arrows
+		row(3, "One way", c.oneWay and "yes" or "no", nil, "oneWay")
+		row(4, "Delay", _G.string.format("%.1f", c.delay or P.delay), "delayDown", "delayUp")
+		row(5, "Min speed", _G.string.format("%d", c.minSpeedOut or P.minSpeedOut), "speedDown", "speedUp")
+		row(6, "Colour", c.colour or "blue", nil, "colour")
+	end
+	editorPages = editorPages or {}   -- read by the engine's editor (editor_classic.lua): update first, draw on top
+	_G.table.insert(editorPages, { update = P.editorUpdate, draw = P.editorDraw })
+
+	engine.on("levelLoaded", function() transfers = {}; exited = {}; pending = nil; P.scan() end)
 	engine.on("objectRemoved", function(name) transfers[name] = nil; exited[name] = nil; P.list[name] = nil end)
 end

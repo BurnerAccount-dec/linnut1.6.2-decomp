@@ -23,6 +23,7 @@ const char kFriendsKey[33] = "EJRbcWh81YG4YzjfLAPMssAnnzxQaDn1";   // Angry Bird
 const char kStellaKey1[33] = "4FzZOae60yAmxTClzdgfcr4BAbPIgj7X";   // Angry Birds Stella: three keys (which one belongs to the scripts was not known; all three are tried)
 const char kStellaKey2[33] = "0xMizJJUh7BbwmYhqxpJ038x8YGvk6aU";
 const char kStellaKey3[33] = "Bll3qkcy5fKrNVxZqtkFH19Ojn2sdJFu";
+const char kClassic8Key[33] = "USCaPQpA4TSNVxMI1v9SK9UC0yZuAnb2";  // (4.6) Angry Birds 8.0.3: its config/*.zip files (AES, then a 7z archive); read from the arm64 exe (0x100937b90)
 const char kStarWarsSaveKey[33] = "e83Tph0R3aZ2jGK6eS91uLvQpL33vzNi";   // Star Wars save files (built byte by byte in the exe, like Space's)
 const char kSeasonsSaveKey[33] = "brU4u=EbR4s_A3APu6U#7B!axAm*We#5";   // Seasons settings.lua / highscores.lua
 
@@ -320,8 +321,8 @@ static bool ReadLuaFileRaw(const std::string& path, std::vector<uint8_t>& bytes)
     if (!f) return false;
     bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     std::vector<uint8_t> plain;
-    const char* keys[] = {kLevelKey, kSeasonsKey, kSpaceKey, kStarWarsKey, kStarWars2Key, kFriendsKey, kStellaKey1, kStellaKey2, kStellaKey3};
-    const size_t kKeys = 9;
+    const char* keys[] = {kLevelKey, kSeasonsKey, kSpaceKey, kStarWarsKey, kStarWars2Key, kFriendsKey, kStellaKey1, kStellaKey2, kStellaKey3, kClassic8Key};
+    const size_t kKeys = 10;
     static size_t firstKey = 0;                  // the key that worked last time goes first: a wrong key costs a whole file
     for (size_t n = 0; n < kKeys; n++) {
         size_t k = (n + firstKey) % kKeys;

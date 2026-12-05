@@ -102,8 +102,16 @@ void InputBridge::Apply(lua_State* L) {
         lua_pushnumber(L, curY); lua_setfield(L, -2, "y");
         // both fields are reset every frame: 2.0.0's menus only clear wheelTriggered in the editor, so a flag left
         // true kept sending WHEEL events (the credits page, then every page after it, scrolled by itself)
-        lua_pushnumber(L, wheel_); lua_setfield(L, -2, "wheel");
-        lua_pushboolean(L, wheel_ != 0); lua_setfield(L, -2, "wheelTriggered");   // true for the one frame of the notch
+        // (4.6) 8.0.3 (ModeSystem): its camera's wheel zoom starts on the frame of the notch and reads cursor.wheel on the next one, so there
+        // the value stays until the next notch and wheelTriggered is not left on
+        lua_getfield(L, -2, "ModeSystem");
+        const bool keepWheel = lua_istable(L, -1);
+        lua_pop(L, 1);
+        if (wheel_ != 0 || !keepWheel) { lua_pushnumber(L, wheel_); lua_setfield(L, -2, "wheel"); }
+        // there wheelTriggered stays for the frame after the notch as well: the zoom state that the notch starts zooms on its own next update
+        const bool trig = wheel_ != 0 || (keepWheel && wheelTriggered_);
+        wheelTriggered_ = wheel_ != 0;
+        lua_pushboolean(L, trig); lua_setfield(L, -2, "wheelTriggered");   // true for the one frame of the notch
     }
     lua_pop(L, 1);
 

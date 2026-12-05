@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<GameDefinitionFile xmlns:baseTypes="urn:schemas-microsoft-com:GamesExplorerBaseTypes.v1" xmlns="urn:schemas-microsoft-com:GameDescription.v1">
+  <GameDefinition gameID="@AB_GDF_GAME_ID@">
+    <Name>@AB_GDF_NAME@</Name>
+    <Description>Play Angry Birds.</Description>
+    <ReleaseDate>2026-12-04</ReleaseDate>
+    <Version>
+      <VersionNumber versionNumber="4.6.0.0"/>
+    </Version>
+    <Genres>
+      <Genre>Puzzle/Arcade</Genre>
+    </Genres>
+    <GameExecutables>
+      <GameExecutable path="AngryBirdsEngine.exe"/>
+    </GameExecutables>
+    <ExtendedProperties>
+      <GameTasks>
+        <Play>
+          <Primary>
+            <FileTask path="AngryBirdsEngine.exe" arguments=""/>
+          </Primary>
+        </Play>
+      </GameTasks>
+    </ExtendedProperties>
+  </GameDefinition>
+</GameDefinitionFile>

@@ -36,6 +36,15 @@ if(MSVC)
   target_compile_definitions(box2d22 PRIVATE NOMINMAX)
 endif()
 
+# Box2D 2.3.0 with the game builds' constants: Angry Birds 8.0.3 (its arm64 exe has b2MotorJoint, which 2.3.0 added). Names carry the _v23 suffix.
+file(GLOB_RECURSE BOX2D23_SOURCES third_party/box2d23/Box2D/*.cpp)
+add_library(box2d23 STATIC ${BOX2D23_SOURCES})
+target_include_directories(box2d23 PUBLIC third_party/box2d23)
+target_compile_definitions(box2d23 PRIVATE NDEBUG)
+if(MSVC)
+  target_compile_definitions(box2d23 PRIVATE NOMINMAX)
+endif()
+
 # the physics world: the shared part, and the Box2D part once for each version
 add_library(ab_physics_b2v21 STATIC src/physics/physics_world_b2.cpp)
 target_include_directories(ab_physics_b2v21 PUBLIC src)
@@ -44,15 +53,19 @@ add_library(ab_physics_b2v22 STATIC src/physics/physics_world_b2.cpp)
 target_compile_definitions(ab_physics_b2v22 PRIVATE AB_BOX2D_V22)
 target_include_directories(ab_physics_b2v22 PUBLIC src)
 target_link_libraries(ab_physics_b2v22 PRIVATE box2d22 PUBLIC ab_game)
+add_library(ab_physics_b2v23 STATIC src/physics/physics_world_b2.cpp)
+target_compile_definitions(ab_physics_b2v23 PRIVATE AB_BOX2D_V22 AB_BOX2D_V23)
+target_include_directories(ab_physics_b2v23 PUBLIC src)
+target_link_libraries(ab_physics_b2v23 PRIVATE box2d23 PUBLIC ab_game)
 add_library(ab_physics src/physics/physics_world.cpp)
 target_include_directories(ab_physics PUBLIC src)
-target_link_libraries(ab_physics PUBLIC ab_physics_b2v21 ab_physics_b2v22 ab_game)
+target_link_libraries(ab_physics PUBLIC ab_physics_b2v21 ab_physics_b2v22 ab_physics_b2v23 ab_game)
 
 add_executable(ab_physics_tests tests/physics_world_test.cpp)
 target_link_libraries(ab_physics_tests ab_physics)
 add_test(NAME physics_world COMMAND ab_physics_tests)
 
-add_library(ab_audio src/audio/audio_mixer.cpp)
+add_library(ab_audio src/audio/audio_mixer.cpp third_party/stb/stb_vorbis.c)   # (4.6) Ogg Vorbis: Angry Birds 8.0.3 keeps its sounds as .ogg
 target_include_directories(ab_audio PUBLIC src third_party/minimp3)
 if(MSVC)
   target_compile_definitions(ab_audio PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -86,9 +99,10 @@ embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/stella_natives.lua kStellaNat
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/seasons6_natives.lua kSeasons6NativesLua ${CMAKE_CURRENT_BINARY_DIR}/generated/seasons6_natives_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/achievements_page.lua kAchievementsPageLua ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/coins_language.lua kCoinsLanguageLua ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp)
+embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/registration_dialog.lua kRegistrationDialogLua ${CMAKE_CURRENT_BINARY_DIR}/generated/registration_dialog_lua.cpp)
 embed_lua_file(${CMAKE_CURRENT_SOURCE_DIR}/src/lua/piggybank.png kPiggyBankPng ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp)
 
-add_library(ab_lua src/lua/save_states.cpp src/lua/aes.cpp src/lua/sevenzip.cpp src/lua/dec_folder.cpp src/lua/lua_api.cpp src/lua/script_host.cpp src/lua/lua_frame_host.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_classic_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/hatchery_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_editor_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/motion_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/compo_image_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/invisible_button_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/overlay_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends_server_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends2_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/stella_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/seasons6_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/item_lua.cpp)
+add_library(ab_lua src/lua/save_states.cpp src/lua/aes.cpp src/lua/sevenzip.cpp src/lua/dec_folder.cpp src/lua/lua_api.cpp src/lua/script_host.cpp src/lua/lua_frame_host.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_classic_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/hatchery_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/space_editor_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/motion_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/compo_image_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/invisible_button_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/editor_joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/overlay_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/joint_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends_server_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/friends2_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/stella_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/seasons6_natives_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/achievements_page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/coins_language_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/registration_dialog_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/piggybank_png.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/page_lua.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/item_lua.cpp)
 target_include_directories(ab_lua PUBLIC src)
 target_link_libraries(ab_lua PUBLIC lua51 ab_game)
 if(WIN32)
@@ -179,3 +193,28 @@ endif()
 add_executable(ab_video_test tests/video_test.cpp)
 target_link_libraries(ab_video_test ab_video)
 add_test(NAME video COMMAND ab_video_test)
+
+# Game definition file for the Windows Games Explorer, built from the editable
+# files in extras/gdf. -DAB_GDF_RETAIL=ON makes "Angry Birds.gdf" with the
+# retail game's ID, to put in place of the retail file.
+option(AB_GDF_RETAIL "Build the .gdf as a replacement for the retail Angry Birds.gdf" OFF)
+if(AB_GDF_RETAIL)
+  set(AB_GDF_GAME_ID "{18E2DDC1-866A-4E7E-87F9-9CC7ED443594}")
+  set(AB_GDF_NAME "Angry Birds")
+  set(AB_GDF_FILE "Angry Birds")
+else()
+  set(AB_GDF_GAME_ID "{6B1E3F52-4C2A-4D8E-9A71-3F0C5D2B8E14}")
+  set(AB_GDF_NAME "Angry Birds Engine")
+  set(AB_GDF_FILE "AngryBirdsEngine")
+endif()
+set(AB_GDF_SRC ${CMAKE_CURRENT_SOURCE_DIR}/extras/gdf)
+set(AB_GDF_DIR ${CMAKE_CURRENT_BINARY_DIR}/gdf)
+configure_file(${AB_GDF_SRC}/game.gdf.xml ${AB_GDF_DIR}/game.gdf.xml @ONLY)
+configure_file(${AB_GDF_SRC}/gdf.rc ${AB_GDF_DIR}/gdf.rc @ONLY)
+if(MSVC)
+  add_library(ab_gdf MODULE ${AB_GDF_DIR}/gdf.rc)
+  set_target_properties(ab_gdf PROPERTIES OUTPUT_NAME "${AB_GDF_FILE}" PREFIX "" SUFFIX ".gdf"
+    LINKER_LANGUAGE C LINK_FLAGS "/NOENTRY")
+  set_property(SOURCE ${AB_GDF_DIR}/gdf.rc APPEND PROPERTY OBJECT_DEPENDS
+    ${AB_GDF_DIR}/game.gdf.xml ${AB_GDF_SRC}/thumbnail.png ${AB_GDF_SRC}/icon.ico)
+endif()

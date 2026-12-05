@@ -32,6 +32,8 @@ extern const unsigned char kStellaNativesLua[];
 extern const unsigned char kSeasons6NativesLua[];
 extern const unsigned char kAchievementsPageLua[];
 extern const unsigned int kAchievementsPageLuaSize;
+extern const unsigned char kRegistrationDialogLua[];
+extern const unsigned int kRegistrationDialogLuaSize;
 extern const unsigned char kCoinsLanguageLua[];
 extern const unsigned int kCoinsLanguageLuaSize;
 extern const unsigned int kStellaNativesLuaSize;
@@ -142,6 +144,7 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
 
     SetString("scriptPath", config_.scriptPath);
     if (!config_.commonScriptPath.empty()) SetString("commonScriptPath", config_.commonScriptPath);
+    if (config_.classic8) SetString("commonScriptPath", config_.scriptPath);   // (4.6) 8.0.3 reads its own scripts through commonScriptPath
     if (IsSpaceDataFolder()) {          // Angry Birds Space (the PC game, or a single-folder build)
         if (!config_.commonScriptPath.empty()) SetString("commonScriptPath", config_.commonScriptPath);
         lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
@@ -272,7 +275,7 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
         RunString(
             "local env = _G.getfenv(1)\n"
             "if env.getFirstOf == nil then env.getFirstOf = function(n, t, def) for i = 1, n do if t[i] ~= nil then return t[i] end end return def end end\n"
-            "if env.getGameTimer == nil then env.getGameTimer = function() return _G.os.clock() end end\n"
+            "if env.getGameTimer == nil then env.getGameTimer = function() return env.getGameTimerMillis() / 1000 end end\n"
             "if env.getSpeed == nil then env.getSpeed = function(name) return (env.getVelocity(name)) end end\n"
             "if env.drawLine == nil then env.drawLine = function(r, g, b, a, x1, y1, x2, y2, _, w) env.drawLine2D(x1, y1, x2, y2, w or 1, r, g, b, a) end end\n"
             "if env.getTrajectory == nil then\n"
@@ -360,6 +363,11 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
             "if env.drawRubberband == nil then\n"
             "    -- the touch-device slingshot band: the scripts pass screen pixels, drawLine2D wants world coordinates (the render state is the game's)\n"
             "    env.drawRubberband = function(x1, y1, x2, y2, w, sprite)\n"
+            "        if _G.type(env.ModeSystem) == 'table' and env.drawTexturedLine2D then   -- (4.6) 8.0.3 keeps its camera in CameraNative: the pixels are drawn as they are, with the sprite stretched along the line\n"
+            "            env.setRenderState(0, 0, 1, 1, 0, 0, 0, 1)\n"
+            "            env.drawTexturedLine2D(sprite, x1, y1, x2, y2, w, 255, 255, 255, 255)\n"
+            "            return\n"
+            "        end\n"
             "        local s = env.tempWorldScale or env.worldScale or 1\n"
             "        local sc, cx, cy = env.screen, env.cameraShakeX or 0, env.cameraShakeY or 0\n"
             "        env.drawLine2D(x1 / s + sc.left + cx, y1 / s + sc.top + cy, x2 / s + sc.left + cx, y2 / s + sc.top + cy, w / s, env.g_rubber_r or 48, env.g_rubber_g or 22, env.g_rubber_b or 8, 255)\n"
@@ -1007,8 +1015,10 @@ bool ScriptHost::LoadScripts() {
     {   // v4.6: Angry Birds Seasons 6.6.2's native services (NativePlatformScore, NativeCloudPayment ...), only for its data (scripts/EventManager.lua and PC_DRM.lua)
         std::vector<uint8_t> probe, probe2, probe3;
         if (ab::ReadLuaFile(config_.scriptPath + "/EventManager.lua", probe) && !probe.empty() && ab::ReadLuaFile(config_.scriptPath + "/subsystemsapi.lua", probe2) && !probe2.empty()
-            && ab::ReadLuaFile(config_.scriptPath + "/themes/theme51.lua", probe3) && !probe3.empty()) {   // the 6.6.2 theme set (Classic 2.2.0, Hatchery and 8.0.3 share the other two files)
+            && ((ab::ReadLuaFile(config_.scriptPath + "/themes/theme51.lua", probe3) && !probe3.empty()) || config_.classic8)) {   // the 6.6.2 theme set (Classic 2.2.0, Hatchery and 8.0.3 share the other two files); (4.6) 8.0.3 is the same engine
             seasons6_ = true;
+            { lua_pushboolean(L_, 1); SetEnvField("abObjectThis"); }   // (4.6) 6.6.2 and 8.0.3: BlockScriptManager.lua loads BlockEvents.lua into `this` as events, which must not replace the game's events table
+            if (std::getenv("AB_NODEBUGKEYS")) { lua_pushboolean(L_, 1); SetEnvField("abNoDebugKeys"); }   // (4.7) 8.0.3 debug tools stay off
             lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
             const char* overrideFile = std::getenv("AB_SEASONS6_NATIVES");   // an edited copy of seasons6_natives.lua, read at start-up instead of the built-in one
             const int loaded = overrideFile ? luaL_loadfile(L_, overrideFile) : luaL_loadbuffer(L_, (const char*)kSeasons6NativesLua, kSeasons6NativesLuaSize, "seasons6_natives.lua");
@@ -1635,6 +1645,13 @@ bool ScriptHost::Update(float dt, float realDt) {
             if (lua_pcall(L_, 1, 0, 0) != 0) { std::fprintf(stderr, "coins: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
         } else { std::fprintf(stderr, "coins: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
         lua_pop(L_, 1);
+        // (4.6) the registration window of the Windows releases (registration_dialog.lua): openRegistrationDialog
+        lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
+        if (luaL_loadbuffer(L_, (const char*)kRegistrationDialogLua, kRegistrationDialogLuaSize, "registration_dialog.lua") == 0) {
+            lua_pushvalue(L_, -2);
+            if (lua_pcall(L_, 1, 0, 0) != 0) { std::fprintf(stderr, "registration: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
+        } else { std::fprintf(stderr, "registration: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
+        lua_pop(L_, 1);
     }
     lua_pushnumber(L_, realDt > 0 ? realDt : dt);
     SetEnvField("abFrameDt");                // the frame's real time, for the scripts' fixed per-update steps (abFrameSteps)
@@ -1644,6 +1661,7 @@ bool ScriptHost::Update(float dt, float realDt) {
     lua_pushnumber(L_, dt);
     lua_pushnumber(L_, realDt);
     bool ok = CallWithArgs("update", 2);
+    if (ok && !nativeDots_ && config_.classic8) nativeDots_ = true;   // (4.7) 8.0.3 makes its own trail (TrajectoryRenderer.lua puffs, which stop at the first hit on something that is not a bird); the engine adds none
     if (ok && !nativeDots_) {   // the later games record the aiming dots in the exe (addTrajectoryPositionsForBirds), 1.0 and the other early ones in their script (addToTrajectory)
         nativeDots_ = true;
         RunString(
@@ -1792,7 +1810,7 @@ bool ScriptHost::BlockCollision(const std::string& a, const std::string& b, floa
     lua_pushlstring(L_, a.data(), a.size());
     lua_pushlstring(L_, b.data(), b.size());
     lua_pushnumber(L_, force);
-    if (config_.seasons4 || friends2_) lua_pushnumber(L_, wasDamageDone ? (damage > 0 ? damage : 1.0f) : 0.0f);   // 3.x and Friends 2.0.0: blockCollision(name, other, force, damage)
+    if (config_.seasons4 || friends2_ || seasons6_) lua_pushnumber(L_, wasDamageDone ? (damage > 0 ? damage : 1.0f) : 0.0f);   // 3.x, Friends 2.0.0 and Seasons 6.6.2: blockCollision(name, other, force, damage)
     else lua_pushboolean(L_, wasDamageDone);
     if (space_) {      // Space: blockCollision(name, other, force, wasDamageDone, dot, resultDamage)
         lua_pushboolean(L_, wasDamageDone);

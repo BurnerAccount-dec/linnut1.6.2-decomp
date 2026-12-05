@@ -41,6 +41,15 @@ Per-sprite control (4.2) does not reach the parts inside composite sprites (a co
 
 Stella abilities: each activation makes a fresh state table, and only one ability runs at a time (a second bird's tap is ignored until the running one ends), so timers are never shared between two abilities at once.
 
+## Seasons 6.6.2 and Angry Birds 8.0.3 (`seasons6_natives.lua`)
+- `setObjectAsGhostBlock` and `setObjectAsForceAdder` only mark the object (`ghostBlock`, `forceAdder`); in the exe they set a flag on its body that other code reads, and that code (a ghost block turning solid and see-through, the force adder's push) is not matched yet.
+- The trail renderer's drawable polygons (`updateDrawablePolygonWithVerticesAndUWCoordinates`, `hasDrawablePolygon`, `removeDrawablePolygon`) and GFX effects (`addGFXEffectTrailToGameObject`, `removeGFXEffectFromGameObject`) are kept but not drawn.
+- `setShaderToGameObject` keeps the shader on the object; the engine draws without shaders, so only the colour from `setObjectColor` shows.
+- `getHash` is the engine's own text hash, not the exe's.
+- `registerStoreStatusListener` does nothing (there is no store).
+- 8.0.3's QA page: the server is always "offline", the advertising id is empty, and `dynamic.totalmemory` counts the Lua heap only.
+- Seasons 6.6.2's collider types: only the pig rule (5 meets everything) is set; the exe's collision rules between the other types are not matched yet.
+
 ## Angry Birds 4.0 (PC)
 - Every Lua name the exe registers exists (4.4). The differences that remain:
   - `setGravityEnabled` stores its flag and does nothing else, exactly as the exe does.

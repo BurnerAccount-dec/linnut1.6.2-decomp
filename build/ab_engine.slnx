@@ -17,6 +17,7 @@
 		<BuildDependency Project="ab_engine.vcxproj"/>
 		<BuildDependency Project="ab_frame_tests.vcxproj"/>
 		<BuildDependency Project="ab_game.vcxproj"/>
+		<BuildDependency Project="ab_gdf.vcxproj"/>
 		<BuildDependency Project="ab_input.vcxproj"/>
 		<BuildDependency Project="ab_level_test.vcxproj"/>
 		<BuildDependency Project="ab_level_writer_tests.vcxproj"/>
@@ -25,6 +26,7 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_physics_tests.vcxproj"/>
 		<BuildDependency Project="ab_png_tests.vcxproj"/>
 		<BuildDependency Project="ab_render_test.vcxproj"/>
@@ -36,6 +38,7 @@
 		<BuildDependency Project="angrybirds.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 		<Build Solution="Debug|*" Project="false"/>
@@ -68,9 +71,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -89,9 +94,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -100,6 +107,9 @@
 		<BuildDependency Project="ab_game.vcxproj"/>
 	</Project>
 	<Project Path="ab_game.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="760e9269-0812-310e-8803-b5c89fb44eea">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Project Path="ab_gdf.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="0b2cde7c-f12f-3762-a22f-1e9decaa1cbe">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
 	<Project Path="ab_input.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="3842cb55-e52e-306c-a26b-9f7345181710">
@@ -115,9 +125,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -130,9 +142,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -152,8 +166,10 @@
 		<BuildDependency Project="ab_game.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 	</Project>
 	<Project Path="ab_physics_b2v21.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="eb230ad3-0fc5-3d90-acfd-09f8504f7bcc">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
@@ -165,14 +181,21 @@
 		<BuildDependency Project="ab_game.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
 	</Project>
+	<Project Path="ab_physics_b2v23.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="f5ae6686-b1f1-38f4-9c10-75e1e5e75990">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+		<BuildDependency Project="ab_game.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
+	</Project>
 	<Project Path="ab_physics_tests.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="55724b19-6dfb-3e38-b252-ac1bf3e8e324">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 		<BuildDependency Project="ab_game.vcxproj"/>
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 	</Project>
 	<Project Path="ab_png_tests.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="e2986543-361f-3fa6-bfad-4b008e4cf29e">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
@@ -183,9 +206,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -198,9 +223,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -219,9 +246,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -249,9 +278,11 @@
 		<BuildDependency Project="ab_physics.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v21.vcxproj"/>
 		<BuildDependency Project="ab_physics_b2v22.vcxproj"/>
+		<BuildDependency Project="ab_physics_b2v23.vcxproj"/>
 		<BuildDependency Project="ab_video.vcxproj"/>
 		<BuildDependency Project="box2d.vcxproj"/>
 		<BuildDependency Project="box2d22.vcxproj"/>
+		<BuildDependency Project="box2d23.vcxproj"/>
 		<BuildDependency Project="h264bsd.vcxproj"/>
 		<BuildDependency Project="lua51.vcxproj"/>
 	</Project>
@@ -259,6 +290,9 @@
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
 	<Project Path="box2d22.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="ac797509-9604-30f6-b73b-e7c0a29e62ec">
+		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
+	</Project>
+	<Project Path="box2d23.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="73342e82-b6a0-3c98-a4b5-e8524a06553a">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 	</Project>
 	<Project Path="h264bsd.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="d692a686-9efe-35c2-8619-531c69db3aae">

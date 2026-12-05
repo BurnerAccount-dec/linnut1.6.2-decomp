@@ -35,8 +35,9 @@ do
 	local tip = "slingshotTree_5"
 
 	local function load()
-		if loaded then return haveSprites end
-		loaded = true
+		-- (4.6) the game makes a new block table on every level load (a restart too): the tree's blocks go into each new one
+		if loaded == blockTable then return haveSprites end
+		loaded = blockTable
 		_G.res.createSpriteSheet(C.folder .. "/INGAME_INGAME_SLINGSHOT6.dat")
 		haveSprites = type(spriteExists) ~= "function" or spriteExists("SLING_SHOT_TREE_PART_1")
 		for _, s in ipairs({ "xmas_slingshot_activation", "xmas_slingshot_rubber_band", "xmas_slingshot_release_shot",
@@ -137,6 +138,7 @@ do
 	C.activate, C.deactivate = activate, deactivate
 
 	-- the bird in the slingshot is tied to the fifth part, and the stand-in bird is made (the first local function of slingshot_xmas.lua)
+	local hiddenBirds = {}
 	local function attach(bird, part)
 		local name = part.name .. "_distanceJointTo_" .. bird.name
 		joint({ name = name, type = 1, end1 = bird.name, end2 = part.name, coordType = 2, x1 = 0, y1 = 0, x2 = 0, y2 = 0, frequency = 0, dampingRatio = 0.1, collideConnected = false })
@@ -147,6 +149,26 @@ do
 		local sx, sy = getScale(bird.name)
 		if sx ~= nil then setScale("fakeBird", sx, sy) end
 		setVisible(bird.name, false)
+		hiddenBirds[bird.name] = true
+	end
+
+	-- (4.6) a bird the tree hid shows again as soon as it is not the one on the tree any more (a restart put it back in the line, the level
+	-- changed ...): before, a bird hidden when the level was restarted stayed invisible
+	local function unhideOthers()
+		for n in pairs(hiddenBirds) do
+			if n ~= currentBirdName or not C.active then
+				local o = objects.world[n]
+				-- a shot bird keeps its tie until the shot cuts it (clearing it here left the bird tied to the tree: a stall on the launch and a broken tree);
+				-- a bird that was put back in the line (a restart) loses the old tie so it is tied again when its turn comes
+				if o ~= nil and not o.shot then
+					setVisible(n, true)
+					o.jointToSlingshot = nil
+					hiddenBirds[n] = nil
+				elseif o == nil or o.shot then
+					hiddenBirds[n] = nil
+				end
+			end
+		end
 	end
 
 	-- updateIdle: the stand-in bird sits on the fifth part, turned with it, and wears the bird's picture
@@ -181,8 +203,10 @@ do
 				local a = angle - spread * 0.5 + spread * i / C.ammunition
 				applyImpulse(name, impulse * fraction * cos(a), impulse * fraction * sin(a), o.x, o.y)
 				setFilterMask(name, 0)
-				if not C.ballsHitBird and type(setFilterGroup) == "function" then setFilterGroup(name, 77) setFilterGroup(bird.name, 77) end
-				pending[#pending + 1] = { name = name, left = 0.2 }
+				-- (4.6) the bird is given filter category 2 and the baubles a mask without it (setFilterCategory / setFilterMask): they never touch, in every
+				-- game and every exe. Everything else keeps its own mask, which holds category 2, so the bird still hits it
+				if not C.ballsHitBird then setFilterCategory(bird.name, 2) end
+				pending[#pending + 1] = { name = name, left = 0.2, noBird = not C.ballsHitBird }
 			end
 		end
 	end
@@ -245,12 +269,13 @@ do
 			local p = pending[k]
 			p.left = p.left - dt
 			if p.left <= 0 or not exists(p.name) then
-				if exists(p.name) then setFilterMask(p.name, 16777215) end
+				if exists(p.name) then setFilterMask(p.name, p.noBird and 16777213 or 16777215) end
 				_G.table.remove(pending, k)
 			else
 				k = k + 1
 			end
 		end
+		unhideOthers()
 		if not C.active then return end
 		if not exists(tip) then C.active = false return end
 		follow()

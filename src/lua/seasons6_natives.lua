@@ -37,7 +37,8 @@ end)
 -- Localization: the strings table of the game is not read yet, the key stands in for the text.
 global("NativeLocalization", module({ getString = function(key) return tostring(key) end }))
 global("NativeLocalDate", module({}))
-global("NativeCloudAssets", module({ isPackAccessible = function() return false end }))
+global("NativeCloudAssets", module({ isPackAccessible = function() return false end,
+    getCloudDataVersionString = function() return "Cloud data: built-in" end }))   -- the credits page shows it under the version (no cloud packs here)
 -- Payments: nothing can be bought here; the callbacks the game fills in are left alone.
 global("NativeCloudPayment", module({
     PURCHASE_ERROR_NOT_ALLOWED = 1, PURCHASE_ERROR_UNKNOWN = 2, VOUCHER_ALREADY_HANDLED = 3,
@@ -126,6 +127,12 @@ end
 global("flashAnimationStart", function() return 0 end)
 global("flashAnimationLoad", function() return 0 end)
 global("addFlashAnimation", function() return 0 end)
+-- (4.6) 8.0.3's Flash animation player (AnimationWrapperNative): the animations load as empty ones that are never playing and draw nothing (like the placeholder above)
+global("AnimationWrapperNative", module({
+    loadFromBundle = function() return {} end, loadFromAppData = function() return {} end,
+    isPlaying = function() return false end, containsEntity = function() return false end, getActions = function() return {} end,
+    getEntityWorldBounds = function() return 0, 0, 0, 0 end, getEntityWorldTransform = function() return 0, 0, 0, 1, 1 end, playtimeCounter = function() return 0 end,
+}))
 -- config files the exe reads into globals before the scripts run
 local dataRoot = tostring(rawget(env, "scriptPath") or ""):gsub("[/\\]*scripts[/\\]*$", "")
 local function config(path) return env.abReadJson and (env.abReadJson("config/" .. path) or env.abReadJson(dataRoot .. "/config/" .. path)) end
@@ -145,17 +152,99 @@ do
     }),
     RovioShelf = module({ isCapturingInput = function() return false end }),
     apprater = module({}),
+    -- (4.6) Angry Birds 8.0.3 (same engine family): the files of the game folder, the Rovio account (nobody logged in), saved tables, the ads and
+    -- the online services (offline answers)
+    FileSystem = module({
+        exists = function(path)
+            if env.fileExists ~= nil and env.fileExists(path) == true then return true end
+            return env.readDataFile ~= nil and env.readDataFile(path) ~= nil   -- a path from the data folder ("fonts/1024x768/FONT_BASIC.dat")
+        end,
+        TYPE_FILE = 1, TYPE_DIRECTORY = 2,
+        -- enumerate(root, prefix, type, recursive) -> { [path] = true }: the files (or folders) under root, by their path from root with prefix in front
+        enumerate = function(root, prefix, kind, recursive)
+            local out = {}
+            local function walk(dir, rel)
+                for _, e in ipairs(env.listDataFolder and env.listDataFolder(dir) or {}) do
+                    local p = (rel == "" and "" or rel .. "/") .. e.name
+                    if (e.dir and kind == 2) or (not e.dir and kind ~= 2) then out[(prefix or "") .. p] = true end
+                    if e.dir and recursive then walk(dir .. "/" .. e.name, p) end
+                end
+            end
+            if type(root) == "string" and root:sub(1, 1) == "/" then root = dataRoot .. root end   -- "/blocks/categories": from the data folder
+            walk(root, "")
+            return out
+        end,
+    }),
+    Account = module({ isLoggedIn = function() return false end, hasNickname = function() return false end, getAccountId = function() return "" end }),
+    Storage = module({
+        getLuaTable = function(name)
+            local ok, t = pcall(function() return env.loadPersistentFileWrapper and env.loadPersistentFileWrapper(name .. ".lua") end)
+            if ok and type(t) == "table" then return t[name] or t end
+        end,
+        setLuaTable = function(name, t)
+            rawset(env, "__abStorage_" .. name, t)
+            if env.savePersistentLuaFile then env.savePersistentLuaFile(name .. ".lua", "__abStorage_" .. name) end
+        end,
+    }),
+    MathUtils = module({ isPointInRect = function(px, py, x, y, w, h)
+        if type(px) == "table" then   -- isPointInRect({x, y}, {x, y, w, h, angle}): the 8.0.3 scripts give the rectangle by its centre (ImageButton.hitTest)
+            local r = py or {}
+            local dx, dy = px.x - (r.x or 0), px.y - (r.y or 0)
+            local a = -(r.angle or 0)
+            if a ~= 0 then dx, dy = dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a) end
+            local hw, hh = (r.w or r.width or 0) / 2, (r.h or r.height or 0) / 2
+            return dx >= -hw and dx <= hw and dy >= -hh and dy <= hh
+        end
+        return px >= x and px <= x + w and py >= y and py <= y + h
+    end }),
+    Ads = module({}),
+    ModernLeague = module({ isLoggedIn = function() return false end, getTimeStamp = function() return os.time() end,
+        getBoosterTimeLeft = function() return { seconds = 0, minutes = 0, hours = 0, days = 0 } end,
+        timeToMidnight = function()   -- the time left in the league's day (UTC midnight), {hours, minutes, seconds}
+            local t = os.time(); local left = 86400 - (t % 86400)
+            return { hours = math.floor(left / 3600), minutes = math.floor(left % 3600 / 60), seconds = left % 60 }
+        end,
+        getTimeDiffSeconds = function(a, b) return (a or 0) - (b or 0) end, isConnectedToFacebook = function() return false end, getAccountId = function() return "" end,
+        getServerEnvironment = function() return "offline" end }),   -- (4.7) the QA page shows it as "Server: ..."; there is no league server here
+    -- (4.6) the gems, coins, power-ups and boosters the player holds. The exe keeps them in its own store; here they are kept in the
+    -- game's saved settings (settings.abIGC / settings.abBoosters), so a free sample or a reward is still there next time
+    IngameCurrency = module((function()
+        local function store(key)
+            local st = rawget(env, "settings")
+            if type(st) ~= "table" then st = {} rawset(env, "abIGCFallback", rawget(env, "abIGCFallback") or st) st = env.abIGCFallback end
+            if type(st[key]) ~= "table" then st[key] = {} end
+            return st[key]
+        end
+        return {
+            getIGCValue = function(name) return tonumber(store("abIGC")[tostring(name)]) or 0 end,
+            addIGCValue = function(name, amount) local t = store("abIGC") name = tostring(name) t[name] = math.max(0, (tonumber(t[name]) or 0) + (tonumber(amount) or 0)) return t[name] end,
+            getBoosterValue = function(name) return tonumber(store("abBoosters")[tostring(name)]) or 0 end,
+            addBoosterValue = function(name, amount) local t = store("abBoosters") name = tostring(name) t[name] = math.max(0, (tonumber(t[name]) or 0) + (tonumber(amount) or 0)) return t[name] end,
+            isEmblemUnlocked = function(name) return store("abEmblems")[tostring(name)] == true end,
+            unlockEmblem = function(name) store("abEmblems")[tostring(name)] = true end,
+            justSync = function() end,
+        }
+    end)()),
+    SpecialOffer = module({}), RovioChannel = module({}), Payment = module({}), GamerServices = module({}), Notifications = module({}),
+    Cloud = module({}), AssetDownloader = module({}), Analytics = module({}), DailyChallenge = module({}), UniformBSplineManager = module({}),
+    RenderableObjects = module({}), ProductSource = module({}),
 }
     local n = rawget(_G, "native") or rawget(env, "native")
     if type(n) ~= "table" then n = {}; rawset(_G, "native", n); rawset(env, "native", n) end
     for k, v in pairs(add) do if rawget(n, k) == nil then rawset(n, k, v) end end
+    -- (4.6) 8.0.3: the plain functions of native, and an empty service for any other name (its calls do nothing)
+    if rawget(n, "loadLuaScript") == nil then rawset(n, "loadLuaScript", function(path) return env.loadLuaFile and env.loadLuaFile(path) end) end
+    if rawget(n, "logInfo") == nil then rawset(n, "logInfo", none) end
+    if rawget(n, "getTimeStamp") == nil then rawset(n, "getTimeStamp", function() return os.time() end) end
+    if getmetatable(n) == nil then setmetatable(n, {__index = function(t, k) local m = module({}) rawset(t, k, m) return m end}) end
 end
 -- Natives of the exe that draw or manage things this engine does not have yet answer "nothing to do" (drawing) or the offline answer.
 for _, name in ipairs({"changeObjectZLayer", "drawGameWorldSprite", "drawPigDaysVignette", "drawScreenParticlesWithId", "drawSpriteColoured", "drawSpriteCut",
         "drawWorldParticlesWithId", "addParticlesWithId", "setSpotlightDim", "setSpotlightLimits", "setSpotlightPosition", "setThemeLayerTags",
         "printAutomation", "logVerbose", "showAlert", "setLoadingScreenActive", "startLoading", "postLoadLevel",
         "printloaded", "releaseTextGroup", "handleVersionUpdate", "cancelOperations", "cancelPackOperation", "syncInstallPack", "packStep",
-        "refreshRovioCloudManager", "openPrivacyPage", "resetGameSettings", "resetUserData", "registerProductReferencePrice", "native_stopURLThread"}) do
+        "refreshRovioCloudManager", "openPrivacyPage", "resetGameSettings", "resetUserData", "registerProductReferencePrice", "native_stopURLThread",
+        "validateProductDatas", "releaseInGame"}) do
     global(name, none)
 end
 -- createNonPhysical(name, sprite, x, y, width, height, zOrder): a picture that sits in the world without taking part in the physics
@@ -204,6 +293,17 @@ do
         end
         local function wrapped(t, ...)
             if type(t) == "table" then t = nameOf(t) or "" end
+            -- (4.6) the theme's layer pictures are opened first: a theme whose load list names a sheet that is not in the data
+            -- (THEME_ML_EXTRA: THEME_MIGHTYLEAGUE_EXTRA_PNG_1) had none of its layers made, and the level showed its plain colour
+            local themes = rawget(env, "blockTable") and env.blockTable.themes
+            local th = type(themes) == "table" and themes[t]
+            if type(th) == "table" and type(env.res) == "table" and env.res.getSpriteBounds then
+                for _, key in ipairs({"bgLayers", "fgLayers", "layers"}) do
+                    for _, layer in pairs(type(th[key]) == "table" and th[key] or {}) do
+                        if type(layer) == "table" and type(layer[2]) == "string" then pcall(env.res.getSpriteBounds, "", layer[2]) end
+                    end
+                end
+            end
             return original(t, ...)
         end
         rawset(env, "setTheme", wrapped)
@@ -252,4 +352,529 @@ do
         end
         return true
     end)
+end
+
+-- (4.6) Angry Birds 8.0.3: the exe reads three config archives at start (0x10009d7f4) into globals: ShopLayoutTable (layout_config's shopLayouts),
+-- IGCItemInfo (igc_config's IGCItemInfo) with IGCKeyNames (its item names in the file's order), and EmblemConfig (emblem_config)
+if env.abReadJson then
+    local function cfgJson(name) return env.abReadJson("config/" .. name) or env.abReadJson(dataRoot .. "/config/" .. name) end
+    local layout, igc, emblem = cfgJson("layout_config.zip"), cfgJson("igc_config.zip"), cfgJson("emblem_config.zip")
+    if type(layout) == "table" then global("ShopLayoutTable", layout.shopLayouts) end
+    if type(emblem) == "table" then global("EmblemConfig", emblem) end
+    if type(igc) == "table" and type(igc.IGCItemInfo) == "table" then
+        global("IGCItemInfo", igc.IGCItemInfo)
+        -- the names in the order the file gives them: the keys two levels deep in the text
+        local names, text = {}, env.readDataFile and (env.readDataFile("config/igc_config.zip") or env.readDataFile(dataRoot .. "/config/igc_config.zip"))
+        if text then
+            local depth, i, n = 0, 1, #text
+            while i <= n do
+                local c = text:sub(i, i)
+                if c == '"' then
+                    local j = text:find('"', i + 1, true)
+                    if not j then break end
+                    if depth == 2 and text:find("^%s*:", j + 1) then names[#names + 1] = text:sub(i + 1, j - 1) end
+                    i = j
+                elseif c == "{" or c == "[" then depth = depth + 1
+                elseif c == "}" or c == "]" then depth = depth - 1 end
+                i = i + 1
+            end
+        end
+        if #names == 0 then for k in pairs(igc.IGCItemInfo) do names[#names + 1] = k end table.sort(names) end
+        global("IGCKeyNames", names)
+    end
+end
+-- (4.6) 8.0.3: the exe reads starTable from scripts/starLimits.lua (one global per level: silverScore, goldScore, eagleScore) before gamelogic.lua
+-- gives it Statistics.getDefaultStarLimit as its __index. Without it every finished level counted stars against a missing entry.
+if rawget(env, "starTable") == nil then
+    local t = {}
+    local base = rawget(env, "commonScriptPath") or rawget(_G, "commonScriptPath")
+    local load = rawget(_G, "abNativeLoadLuaTable") or rawget(env, "abNativeLoadLuaTable")
+    if base and load then pcall(load, base .. "/starLimits.lua", t) end
+    rawset(env, "starTable", t)
+end
+-- (4.6) 8.0.3: the remote configuration's default copy (config/remote_configuration_default.zip), which AppConfigHandler (0x10002d000 ...) gives the scripts as
+-- remoteConfigTable, with the names the scripts read (video_rewards as videoRewardConfiguration), and newPlayerRules = { enableEpisodes = true }
+if env.abReadJson and rawget(env, "remoteConfigTable") == nil then
+    local rc = env.abReadJson("config/remote_configuration_default.zip") or env.abReadJson(dataRoot .. "/config/remote_configuration_default.zip")
+    if type(rc) == "table" then
+        rc.videoRewardConfiguration = rc.videoRewardConfiguration or rc.video_rewards
+        rc.VariousRules = rc.VariousRules or {}
+        global("remoteConfigTable", rc)
+    end
+end
+if rawget(env, "newPlayerRules") == nil then rawset(env, "newPlayerRules", { enableEpisodes = true }) end
+-- (4.6) 8.0.3's theme and camera services (ThemeSystem, CameraNative): the engine's own theme and camera calls
+local function call(name, ...) local f = rawget(env, name) or rawget(_G, name) if type(f) == "function" then return f(...) end end
+global("ThemeSystem", module({
+    setTheme = function(...) return call("setTheme", ...) end,
+    drawBackground = function(...) return call("drawBackgroundNative", ...) end,
+    drawForeground = function(...) return call("drawForegroundNative", ...) end,
+    setThemeLayerColour = function(...) return call("setThemeLayerTintColour", ...) end,
+    getThemeLayerOffset = function() return 0, 0 end,
+    -- createThemeSprite(name, sprite, x, y, speedX, scaleX, scaleY, angle, layer): 8.0.3 gives speedX before the scale; the engine's takes it after the angle
+    createThemeSprite = function(name, sprite, x, y, speedX, sx, sy, angle, layer) return call("createThemeSprite", name, sprite, x, y, sx or 1, sy or 1, angle or 0, speedX or 0, layer or 0) end,
+    modifyThemeSprite = function(...) return call("modifyThemeSprite", ...) end,
+    removeThemeSprite = function(...) return call("removeThemeSprite", ...) end,
+}))
+-- (4.6) 8.0.3: drawSpriteWithShader(sprite, x, y, shaderName [, r, g, b, a]): a UI picture through one of the exe's GL shaders (the grey of a
+-- locked league tile, a colour shade). The engine has no such shaders: the picture is drawn plainly, where the caller's render state puts it.
+global("drawSpriteWithShader", function(sprite)
+    if type(env.res) == "table" and env.res.drawSprite then env.res.drawSprite("", sprite, 0, 0, "HPIVOT", "VPIVOT") end
+end)
+-- (4.6) 8.0.3: shortenString(text, maxCharacters): a player name cut to maxCharacters (UTF-8 characters) with "..." after it when longer
+global("shortenString", function(text, n)
+    text = tostring(text or ""); n = tonumber(n) or 0
+    local chars = {}
+    for c in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = c end
+    if #chars <= n then return text end
+    return table.concat(chars, "", 1, n) .. "..."
+end)
+-- (4.6) 8.0.3: raycast(x1, y1, x2, y2) -> hit, name, px, py: the first object on the line from the first point to the second (physics units),
+-- as PhysicsQueries.predictBirdImpactPosition steps a shot bird's path with it. Objects that touch nothing (collider type 9, the decorations) are not hit.
+global("raycast", function(x1, y1, x2, y2)
+    local r = type(env.getRayCastedObjects) == "function" and env.getRayCastedObjects({x1 = x1, y1 = y1, x2 = x2, y2 = y2}) or {}
+    local best
+    for i = 1, #r, 6 do
+        local t = type(env.getColliderType) == "function" and env.getColliderType(r[i]) or 0
+        if t ~= 9 and (best == nil or r[i + 5] < r[best + 5]) then best = i end
+    end
+    if best == nil then return false, nil, x2, y2 end
+    return true, r[best], r[best + 1], r[best + 2]
+end)
+-- (4.6) 8.0.3: createLuaAssetRenderer(owner, sprite, z) -> id: a sprite in the world that the scripts move by hand (the white puffs of a shot
+-- bird's trajectory, LuaAssetAnimation's frames). owner.luaAssetRenderer gets the renderer: position (world pixels), angle, visible, alpha,
+-- scaleX / scaleY and setSprite(name). They are drawn before the world's objects (under the birds and blocks), the lowest z first; disposeLuaAssetRenderer(id) removes one.
+local assetRenderers, nextAssetRenderer = {}, 0
+global("createLuaAssetRenderer", function(owner, sprite, z)
+    nextAssetRenderer = nextAssetRenderer + 1
+    local r = {position = {x = 0, y = 0}, angle = 0, visible = true, alpha = 1, scaleX = 1, scaleY = 1, sprite = sprite, z = tonumber(z) or 0, id = nextAssetRenderer}
+    r.setSprite = function(name) r.sprite = name end
+    if type(owner) == "table" then owner.luaAssetRenderer = r end
+    assetRenderers[nextAssetRenderer] = r
+    return nextAssetRenderer
+end)
+global("disposeLuaAssetRenderer", function(id) if type(id) == "table" then id = id.id end if id then assetRenderers[id] = nil end end)
+global("initLuaAssetRenderer", none)
+do
+    local engine = env.engine or _G.engine
+    if engine and engine.on then
+        engine.on("drawGameBefore", function()   -- under the world's objects: the puffs pass behind the bird and the blocks
+            local cs = rawget(env, "cameraSystem")
+            if type(cs) ~= "table" or type(env.res) ~= "table" or type(env.res.drawSprite) ~= "function" or next(assetRenderers) == nil then return end
+            local list = {}
+            for _, r in pairs(assetRenderers) do if r.visible ~= false and r.sprite and r.position then list[#list + 1] = r end end
+            table.sort(list, function(a, b) if a.z ~= b.z then return a.z < b.z end return a.id < b.id end)
+            local left, top, zoom = cs:getScreenLeftForRendering(), cs:getScreenTopForRendering(), cs:getZoomScale()
+            for _, r in ipairs(list) do
+                local x, y = tonumber(r.position.x) or 0, tonumber(r.position.y) or 0
+                env.setRenderState(-left, -top, zoom, zoom, tonumber(r.angle) or 0, x, y, tonumber(r.alpha) or 1)
+                env.res.drawSprite(r.sprite, x, y)
+            end
+            env.setRenderState(0, 0, 1, 1, 0, 0, 0, 1)
+        end)
+    end
+end
+-- (4.6) 8.0.3: a ground block's texture is the name in its objects.world entry (dynamicassets.lua gives the static ground the theme's
+-- GROUNDS_THEME_..._1); the exe reads it from there. Its levels are built by ModeSystem, not the engine's level loader, so the entries are
+-- looked at each frame: one not passed on yet gets setTexture once.
+do
+    local engine = env.engine or _G.engine
+    if engine and engine.on then
+        local done, world = {}, nil
+        local setObjectScale = rawget(env, "setScale") or rawget(_G, "setScale")   -- the engine's setScale(name, sx, sy), kept before the scripts load
+        engine.on("update", function()
+            if type(rawget(env, "ModeSystem")) ~= "table" or type(rawget(env, "objects")) ~= "table" or type(env.setTexture) ~= "function" then return end
+            local w = env.objects.world
+            if type(w) ~= "table" then return end
+            if w ~= world then world = w done = {} end
+            for name, o in pairs(w) do
+                if type(o) == "table" and done[name] == nil then
+                    done[name] = true
+                    if type(o.texture) == "string" and o.texture ~= "" then pcall(env.setTexture, name, o.texture) end
+                    -- the level's scaleX / scaleY are the picture's size too (a cast shadow squashed to a small blob, a grass tuft made
+                    -- shorter): the exe draws every object at them
+                    if tonumber(o.z_order) and type(env.setObjectZOrder) == "function" then pcall(env.setObjectZOrder, name, tonumber(o.z_order)) end
+                    local sx, sy = tonumber(o.scaleX), tonumber(o.scaleY)
+                    if (sx or sy) and setObjectScale then pcall(setObjectScale, name, sx or 1, sy or sx or 1) end
+                end
+            end
+        end)
+    end
+end
+-- (4.6) 8.0.3's options.lua turns on g_touchScreenGestures (the phone's two-finger zoom). The same scripts have a mouse handler
+-- (PCCameraInputHandler: drag to pan, the wheel zooms, the arrow keys jump between views) that CameraSystem uses when it is off
+do
+    local engine = env.engine or _G.engine
+    if engine and engine.on then
+        engine.on("update", function()
+            if rawget(env, "g_touchScreenGestures") and type(rawget(env, "ModeSystem")) == "table" then rawset(env, "g_touchScreenGestures", false) end
+        end)
+    end
+end
+global("CameraNative", module({
+    setCameraTopLeft = function(x, y) return call("setTopLeft", x, y) end,
+    setCameraZoomScale = function(s) return call("setWorldScale", s) end,
+    drawGame = function(...) return call("drawGameNative", ...) end,   -- the world: blocks, birds and pigs (the engine's drawGameNative)
+}))
+-- (4.6) 8.0.3: the coordinate conversions are the exe's in this game (the older games define them in gamelogic.lua, with the same arithmetic)
+local function p2w() return tonumber(rawget(env, "physicsToWorld")) or 20 end
+-- the camera: 8.0.3 keeps it in the exe (CameraNative), so the engine's own camera is read (getCamera: left, top, zoom)
+local function scr()
+    if type(env.getCamera) == "function" then local x, y = env.getCamera() if x then return {left = x, top = y} end end
+    local s = rawget(env, "screen") return type(s) == "table" and s or {left = 0, top = 0}
+end
+local function ws()
+    if type(env.getCamera) == "function" then local _, _, z = env.getCamera() if tonumber(z) and z > 0 then return z end end
+    return tonumber(rawget(env, "worldScale")) or 1
+end
+global("worldToPhysicsTransform", function(x, y) local k = 1 / p2w() return x * k, y * k end)
+global("physicsToWorldTransform", function(x, y) local k = p2w() return x * k, y * k end)
+global("worldToScreenTransform", function(x, y) local s = scr() return (x - (s.left or 0)) * ws(), (y - (s.top or 0)) * ws() end)
+global("screenToWorldTransform", function(x, y) local s = scr() return x / ws() + (s.left or 0), y / ws() + (s.top or 0) end)
+global("physicsToScreenTransform", function(x, y) return env.worldToScreenTransform(env.physicsToWorldTransform(x, y)) end)
+global("screenToPhysicsTransform", function(x, y) return env.worldToPhysicsTransform(env.screenToWorldTransform(x, y)) end)
+-- (4.6) 8.0.3 gives each object a renderer of its own; the engine draws the objects' sprites itself, so making one is nothing to do
+global("createRendererForGameObject", none)
+global("createMaskRenderer", none)   -- the masked ground pieces: drawn by the engine from their sprites like any object
+-- each takes one distance or an x and a y (DragHandler: screenToWorldDistance(dx, dy) -> dx, dy)
+local function both(k, a, b) if b == nil then return a * k end return a * k, b * k end
+global("screenToWorldDistance", function(a, b) return both(1 / ws(), a, b) end)
+global("worldToScreenDistance", function(a, b) return both(ws(), a, b) end)
+global("physicsToWorldDistance", function(a, b) return both(p2w(), a, b) end)
+global("worldToPhysicsDistance", function(a, b) return both(1 / p2w(), a, b) end)
+global("setObjectBodyStatic", function(name) return call("setStatic", name, true) end)
+global("setObjectBodyDynamic", function(name) return call("setStatic", name, false) end)
+-- (4.6) 8.0.3's dynamic assets: createDynamicHandler("dynamic") makes the handler that dynamicassets.lua and the menus ask for sprite groups by
+-- key (dynamic/default.lua gives each key its groups through addreq: "ingame" is INGAME with INGAME_MASKS, INGAME_GROUNDS and the rest). The
+-- exe's handler streams them; here a key's groups are loaded with the game's own loadAssets (kept from before dynamicassets.lua replaces it)
+-- the first time it is asked for, and stay loaded (releasing is not needed with the memory of a computer).
+global("createDynamicHandler", function(name)
+    local loadGroups = rawget(env, "loadAssets")
+    local D = { sets = {}, queued = {}, loaded = {} }
+    local function groupsOf(key)
+        if type(key) == "table" then local out = {} for _, k in ipairs(key) do for _, g in ipairs(groupsOf(k)) do out[#out + 1] = g end end return out end
+        local s = D.sets[key]
+        if type(s) == "table" then return s end
+        return { key }      -- a group's own name
+    end
+    -- a name that is no group of the image folders' load lists is a sprite: the exe streams such sprites one by one from their sheets; here
+    -- the sheets of the in-game folder (AssetGroup.base: INGAME, INGAME_MASKS, INGAME_GROUNDS ...) are loaded instead, which hold them all
+    local function isGroup(g)
+        local ll = type(rawget(env, "this")) == "table" and env.this.loadlist
+        if type(ll) ~= "table" then return true end
+        for _, folder in pairs(ll) do if type(folder) == "table" and rawget(folder, g) ~= nil then return true end end
+        return false
+    end
+    -- which sheet holds a sprite: read once from every .sheet.json of the image folders (their frames' names)
+    local spriteSheet
+    function D.sheetOfSprite(sprite)
+        if spriteSheet == nil then
+            spriteSheet = {}
+            local root = tostring(env.imagePath or "images")
+            for _, dir in ipairs(env.listDataFolder and env.listDataFolder(root) or {}) do
+                if dir.dir then
+                    for _, f in ipairs(env.listDataFolder(root .. "/" .. dir.name) or {}) do
+                        if not f.dir and f.name:find("%.sheet%.json$") then
+                            local path = root .. "/" .. dir.name .. "/" .. f.name
+                            local j = env.abReadJson(path)
+                            for _, fr in ipairs(type(j) == "table" and type(j.frames) == "table" and j.frames or {}) do
+                                if type(fr) == "table" and fr.filename and spriteSheet[fr.filename] == nil then spriteSheet[fr.filename] = path end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return spriteSheet[sprite]
+    end
+    local sheetsLoaded = {}
+    function D.filesNamed(file)
+        local out, root = {}, tostring(env.imagePath or "images")
+        for _, dir in ipairs(env.listDataFolder and env.listDataFolder(root) or {}) do
+            if dir.dir then
+                for _, f in ipairs(env.listDataFolder(root .. "/" .. dir.name) or {}) do
+                    if not f.dir and f.name == file then out[#out + 1] = root .. "/" .. dir.name .. "/" .. f.name end
+                end
+            end
+        end
+        return out
+    end
+    function D.sheetsOfGroup(group)
+        D.sheetOfSprite("")   -- reads the folders once
+        local out, root = {}, tostring(env.imagePath or "images")
+        for _, dir in ipairs(env.listDataFolder and env.listDataFolder(root) or {}) do
+            if dir.dir then
+                for _, f in ipairs(env.listDataFolder(root .. "/" .. dir.name) or {}) do
+                    if not f.dir and f.name:sub(1, #group + 1) == group .. "_" and f.name:find("%.sheet%.json$") then out[#out + 1] = root .. "/" .. dir.name .. "/" .. f.name end
+                end
+            end
+        end
+        return out
+    end
+    -- a compo sprite file and the sheets of the pictures its compo sprites are made of (BTN_EP2 is BTN_EP2_BACKGROUND from the episode
+    -- cards' sheet plus BTN_EP2_TEXT, the title, from LEVELSELECTION_SHEET_2): the exe loads a compo sprite's parts with it
+    local function loadCompo(path)
+        if sheetsLoaded[path] or not (env.res and env.res.createCompoSpriteSet) then return false end
+        sheetsLoaded[path] = true
+        local ok, j = pcall(env.abReadJson, path)
+        local function walk(t)
+            if type(t) ~= "table" then return end
+            if type(t.sprites) == "table" then
+                for _, part in ipairs(t.sprites) do
+                    local sheet = type(part) == "table" and part.name and D.sheetOfSprite(part.name)
+                    if sheet and not sheetsLoaded[sheet] and env.res.createSpriteSheet then sheetsLoaded[sheet] = true pcall(env.res.createSpriteSheet, sheet) end
+                end
+            else
+                for _, v in pairs(t) do walk(v) end
+            end
+        end
+        if ok then walk(j) end
+        pcall(env.res.createCompoSpriteSet, path)   -- after its parts' sheets: a compo sprite takes its parts as they are when it is made
+        return true
+    end
+    local function loadList(list)
+        local todo = {}
+        for _, g in ipairs(list) do
+            if type(g) == "string" and g:find("%.sheet%.json$") then
+                -- a sheet asked for by its file (dynamicassets.lua queues the theme's ground texture so: GROUNDS_THEME_..._1.sheet.json)
+                for _, path in ipairs(D.loaded[g] and {} or D.filesNamed(g)) do
+                    if not sheetsLoaded[path] and env.res and env.res.createSpriteSheet then sheetsLoaded[path] = true pcall(env.res.createSpriteSheet, path) end
+                end
+                D.loaded[g] = true
+            elseif type(g) == "string" and not isGroup(g) then
+                local sheet = D.sheetOfSprite(g)
+                if sheet and not sheetsLoaded[sheet] and env.res and env.res.createSpriteSheet then sheetsLoaded[sheet] = true pcall(env.res.createSpriteSheet, sheet) end
+                -- not a sprite either: a group of the 1024x768 folder, which has no load list the game reads here; its sheets are the files named
+                -- after it (BUTTONS: BUTTONS_SHEET_1_1.sheet.json)
+                local byName = not sheet and D.sheetsOfGroup(g) or {}
+                -- a compo sprite group (THEME_23_COMPOSPRITES), or a group with compo sprites: its NAME.compo.json
+                local compo = not sheet and (g:match("^(.-)_COMPOSPRITES$") or g)   -- a group with a NAME.compo.json (THEME_23) gets its compo sprites too
+                if compo and env.res and env.res.createCompoSpriteSet then
+                    for _, path in ipairs(D.filesNamed(compo .. ".compo.json")) do
+                        if loadCompo(path) then byName[#byName + 1] = path end
+                    end
+                end
+                for _, s in ipairs(byName) do if not sheetsLoaded[s] and env.res and env.res.createSpriteSheet then sheetsLoaded[s] = true pcall(env.res.createSpriteSheet, s) end end
+                local base = (sheet or #byName > 0) and {} or (type(rawget(env, "AssetGroup")) == "table" and env.AssetGroup.base or {})
+                for _, b in ipairs(base) do if not D.loaded[b] then D.loaded[b] = true todo[#todo + 1] = b end end
+            elseif type(g) == "string" and not D.loaded[g] then
+                D.loaded[g] = true todo[#todo + 1] = g
+                -- the group's compo sprites (THEME_23.compo.json), which its load list does not name
+                if env.res and env.res.createCompoSpriteSet then
+                    for _, path in ipairs(D.filesNamed(g .. ".compo.json")) do loadCompo(path) end
+                end
+            end
+        end
+        if #todo > 0 and type(loadGroups) == "function" then pcall(loadGroups, todo) end
+    end
+    function D.addreq(t) if type(t) == "table" then for k, v in pairs(t) do D.sets[k] = v end end end
+    function D.queueInGame(list) for _, g in ipairs(type(list) == "table" and list or {list}) do D.queued[#D.queued + 1] = g end end
+    D.queue, D.queueAssets = D.queueInGame, D.queueInGame
+    function D.load(key)
+        if key ~= nil then loadList(groupsOf(key)) end
+        if #D.queued > 0 then local q = D.queued D.queued = {} loadList(groupsOf(q)) end
+    end
+    function D.loadAssetGroup(key) loadList(groupsOf(key)) end
+    D.releaseAssetGroup, D.releaseInGame, D.delayrelease = none, none, none
+    -- (4.7) totalmemory(): bytes in use, for 8.0.3's debug overlay (F shows it next to the fps); here the Lua heap, the one figure the engine has
+    function D.totalmemory() return collectgarbage("count") * 1024 end
+    setmetatable(D, {__index = function() return none end})   -- the handler's other calls (release, ...) have nothing to do here
+    -- (4.6) a picture the scripts draw or measure before any load list opened its sheet (the cutscenes' frames, the shop's pictures, a
+    -- pop-up's art): the exe streams such sprites in when first asked for; here the sheet that holds it (or the compo file that makes it)
+    -- is opened then. A name found nowhere is remembered, so it is looked up once.
+    if not rawget(env, "abLazySprites") and type(env.res) == "table" then
+        rawset(env, "abLazySprites", true)
+        local compoOf
+        local function compoFile(sprite)
+            if compoOf == nil then
+                compoOf = {}
+                local root = tostring(env.imagePath or "images")
+                for _, dir in ipairs(env.listDataFolder and env.listDataFolder(root) or {}) do
+                    if dir.dir then
+                        for _, f in ipairs(env.listDataFolder(root .. "/" .. dir.name) or {}) do
+                            if not f.dir and f.name:find("%.compo%.json$") then
+                                local path = root .. "/" .. dir.name .. "/" .. f.name
+                                local ok, j = pcall(env.abReadJson, path)
+                                for _, c in ipairs(ok and type(j) == "table" and type(j.compo) == "table" and j.compo or {}) do
+                                    if type(c) == "table" and c.name and compoOf[c.name] == nil then compoOf[c.name] = path end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return compoOf[sprite]
+        end
+        local tried = {}
+        local bounds, compoBounds = env.res.getSpriteBounds, env.res.getCompoSpriteBounds
+        local function ensure(sprite)
+            if type(sprite) ~= "string" or sprite == "" or tried[sprite] or type(bounds) ~= "function" then return end
+            local w = bounds("", sprite)
+            if w and w > 0 then return end
+            local cw = compoBounds and compoBounds("", sprite)
+            if cw and cw > 0 then return end   -- a compo sprite that is already made
+            tried[sprite] = true
+            local sheet = D.sheetOfSprite(sprite)
+            if sheet and not sheetsLoaded[sheet] and env.res.createSpriteSheet then sheetsLoaded[sheet] = true pcall(env.res.createSpriteSheet, sheet) return end
+            local compo = compoFile(sprite)
+            if compo then loadCompo(compo) end
+        end
+        for _, fn in ipairs({"drawSprite", "getSpriteBounds", "getSpritePivot", "getCompoSpriteBounds"}) do
+            local original = env.res[fn]
+            if type(original) == "function" then
+                -- (sheet, sprite, ...) or (sprite, ...): the arguments go on exactly as given, as the natives count them
+                env.res[fn] = function(...) local a, b = ... ensure(type(b) == "string" and b or a) return original(...) end
+            end
+        end
+    end
+    rawset(env, name or "dynamic", D)
+    return D
+end)
+-- particles.addParticlesWithId(type, amount, x, y, w, h, angle, id, secondList): the level's emitters (6.6.2's ambient snow and sparkles) name
+-- their particles after the object; drawn like particles.addParticles, the id is kept nowhere yet
+do
+    local p = rawget(_G, "particles")
+    if type(p) == "table" and p.addParticlesWithId == nil and p.addParticles then
+        p.addParticlesWithId = function(kind, amount, x, y, w, h, angle, id, second) return p.addParticles(kind, amount, x, y, w, h, angle, false, second) end
+    end
+end
+-- (4.7) 8.0.3: setShaderToGameObject(name, shader) puts one of newShader's shaders on a level object. The Mighty League's coloured blocks
+-- use "composite-colorize" and then give the colour with setObjectColor, which this engine draws as the object's tint; the shader is kept
+-- on the object (objects.world[name].shader) for scripts that read it back. Without it, loading such a level stopped half-way and the
+-- league started loading it again every frame.
+global("setShaderToGameObject", function(name, shader)
+    local o = env.objects and env.objects.world and env.objects.world[name]
+    if o then o.shader = shader end
+end)
+-- (4.7) 8.0.3: more of the exe's natives that its scripts call (ObjectCreation.lua, TrailRenderer.lua, AdventureMode.lua, IngameCurrencySystem.lua).
+-- setObjectAsGhostBlock(name, on) and setObjectAsForceAdder(name, on) set a flag on the object in the exe (bytes +0x15c and +0x153 of its
+-- body data); here the flag is kept on the object (objects.world[name].ghostBlock / .forceAdder) for the scripts that read it.
+global("setObjectAsGhostBlock", function(name, on)
+    local o = env.objects and env.objects.world and env.objects.world[name]
+    if o then o.ghostBlock = on and true or false end
+end)
+global("setObjectAsForceAdder", function(name, on)
+    local o = env.objects and env.objects.world and env.objects.world[name]
+    if o then o.forceAdder = on and true or false end
+end)
+-- getHash(text): a number made from the text (the currency checks compare it with one they made the same way)
+global("getHash", function(s)
+    local h = 5381
+    s = tostring(s or "")
+    for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+    return h
+end)
+-- exportLuaTableAsJSON(table): the table as JSON text
+local function toJSON(v, seen)
+    local t = type(v)
+    if t == "number" then return (v ~= v or v == math.huge or v == -math.huge) and "null" or tostring(v) end
+    if t == "boolean" then return tostring(v) end
+    if t == "string" then return '"' .. v:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"' end
+    if t ~= "table" or seen[v] then return "null" end
+    seen[v] = true
+    local out, n = {}, #v
+    if n > 0 then
+        for i = 1, n do out[i] = toJSON(v[i], seen) end
+        seen[v] = nil
+        return "[" .. table.concat(out, ",") .. "]"
+    end
+    for k, x in pairs(v) do out[#out + 1] = toJSON(tostring(k), seen) .. ":" .. toJSON(x, seen) end
+    seen[v] = nil
+    return "{" .. table.concat(out, ",") .. "}"
+end
+global("exportLuaTableAsJSON", function(t) return toJSON(t, {}) end)
+-- loadTableFromFile(fileName, tableName): reads a saved Lua table (settings, highscores) back into the global of that name
+global("loadTableFromFile", function(file, name)
+    if type(env.loadLuaFile) == "function" then pcall(env.loadLuaFile, file, name) end
+end)
+-- clearWorld(): removes every object of the level
+global("clearWorld", function()
+    local w = env.objects and env.objects.world
+    if not w then return end
+    local names = {}
+    for n in pairs(w) do names[#names + 1] = n end
+    for _, n in ipairs(names) do pcall(env.removeObject, n) end
+end)
+-- The trail renderer's drawable polygons and GFX effects: kept by name so hasDrawablePolygon answers; they are not drawn yet
+local polygons = {}
+global("updateDrawablePolygonWithVerticesAndUWCoordinates", function(name, ...) polygons[name] = {...} end)
+global("hasDrawablePolygon", function(name) return polygons[name] ~= nil end)
+global("removeDrawablePolygon", function(name) polygons[name] = nil end)
+global("addGFXEffectTrailToGameObject", function(name, effect)
+    local o = env.objects and env.objects.world and env.objects.world[name]
+    if o then o.gfxEffect = effect or true end
+end)
+global("removeGFXEffectFromGameObject", function(name)
+    local o = env.objects and env.objects.world and env.objects.world[name]
+    if o then o.gfxEffect = nil end
+end)
+global("registerStoreStatusListener", none)
+-- (4.7) 8.0.3: its debug keys (debugUtils.lua with its DebugConsole) are switched on like the other games' debug tools. The real
+-- cheatsEnabled stays off: with it on, the achievement processor starts with tiny test limits and the tutorial flow takes other turns.
+-- debugUtils.update / draw run every frame in a view where cheatsEnabled reads true (gamelogic calls them only when it is on).
+-- AB_NODEBUGKEYS=1 (the engine's switch for every game) leaves them off.
+do
+    local engine = env.engine or _G.engine
+    if engine and engine.on then
+        local du, view
+        local function ready()
+            if rawget(env, "abNoDebugKeys") or rawget(env, "ModeSystem") == nil then return false end   -- 8.0.3 only (its levels run in ModeSystem)
+            if du then return true end
+            if rawget(env, "achievementProcessor") == nil or type(env.loadLuaFile) ~= "function" then return false end   -- after the game has started
+            view = setmetatable({cheatsEnabled = true}, {__index = env, __newindex = env})
+            local path = env.commonScriptPath or env.scriptPath   -- as gamelogic.lua does it
+            if rawget(env, "DebugConsole") == nil and type(env.loadLuaFileToObject) == "function" then pcall(env.loadLuaFileToObject, path .. "/menus/DebugConsole.lua", env.this, "DebugConsole") end
+            if rawget(env, "debugUtils") == nil then pcall(env.loadLuaFile, path .. "/debugUtils.lua", "") end
+            du = rawget(env, "debugUtils")
+            if type(du) ~= "table" then du = {} end
+            for _, f in pairs(du) do if type(f) == "function" then setfenv(f, view) end end   -- update calls updateKeys, draw its helpers
+            return true
+        end
+        -- the main menu's QA button (it opens QAPopup.lua, the cheat page) is made in MainMenu:init when cheatsEnabled is on, and its layout
+        -- expects it from then on: so MainMenu's functions read a view of their own from the moment main_menu.lua has defined the class,
+        -- before the first main menu is built (the loaders are watched for it)
+        local mmDone = false
+        local function wrapMainMenu()
+            if mmDone or rawget(env, "abNoDebugKeys") or rawget(env, "ModeSystem") == nil then return end
+            local mm = rawget(env, "MainMenu")   -- main_menu.lua's page class (MainMenuRoot is its background)
+            if type(mm) ~= "table" or type(rawget(mm, "init")) ~= "function" then return end
+            mmDone = true
+            local mmView = setmetatable({cheatsEnabled = true}, {__index = env, __newindex = env})
+            for _, f in pairs(mm) do if type(f) == "function" then setfenv(f, mmView) end end
+            -- the page the QA button opens: gamelogic loads menus/QAPopup.lua only when cheatsEnabled is on at start-up
+            local ui = rawget(env, "ui")
+            if not (type(ui) == "table" and ui.QAPopup) and type(env.loadLuaFile) == "function" and env.scriptPath then pcall(env.loadLuaFile, env.scriptPath .. "/menus/QAPopup.lua", "") end
+        end
+        -- menu_flow.lua builds the first main menu in createMenuLinks, at start-up: that function is wrapped as the script defines it
+        local mt = getmetatable(env)
+        if type(mt) == "table" then
+            local set = mt.__newindex
+            mt.__newindex = function(t, k, v)
+                if k == "createMenuLinks" and type(v) == "function" then local f = v v = function(...) wrapMainMenu() return f(...) end end
+                if type(set) == "function" then return set(t, k, v) elseif type(set) == "table" then set[k] = v else rawset(t, k, v) end
+            end
+        end
+        engine.on("update", function(dt) if ready() and type(du.update) == "function" then local d = tonumber(dt) or rawget(env, "abFrameDt") or 1 / 60 du.update(d, rawget(env, "abFrameDt") or d) end end)   -- update(dt, realDt) as gamelogic calls it
+        engine.on("drawFrame", function() if du and type(du.draw) == "function" then du.draw() end end)
+    end
+end
+-- (4.7) 8.0.3: what its QA page (menus/QAPopup.lua) shows: native.Device.getDeviceId() / getAdvertisementId() and
+-- native.InstallData.firstInstallDate(). The device id is the engine's own (getDeviceID); there is no advertising id.
+do
+    local n = rawget(env, "native") or rawget(_G, "native")
+    if type(n) == "table" then
+        local dev, inst = n.Device, n.InstallData
+        if type(dev) == "table" then
+            if rawget(dev, "getDeviceId") == nil then rawset(dev, "getDeviceId", function() local f = rawget(env, "getDeviceID") return tostring(type(f) == "function" and f() or "pc") end) end
+            if rawget(dev, "getAdvertisementId") == nil then rawset(dev, "getAdvertisementId", function() return "" end) end
+        end
+        if type(inst) == "table" and rawget(inst, "firstInstallDate") == nil then
+            rawset(inst, "firstInstallDate", function()   -- {day, month, year} of the first start the save remembers (settings.abFirstStart, kept from now on)
+                local st = rawget(env, "settings")
+                local t = os.time()
+                if type(st) == "table" then st.abFirstStart = st.abFirstStart or t t = st.abFirstStart end
+                return os.date("*t", t)
+            end)
+        end
+    end
 end

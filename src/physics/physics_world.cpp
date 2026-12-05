@@ -13,6 +13,7 @@ const float kTwoPi = 6.2831855f;
 }
 
 std::unique_ptr<PhysicsWorld> MakePhysicsWorld(Box2DVersion version) {
+    if (version == Box2DVersion::V23) return MakePhysicsWorld23();
     return version == Box2DVersion::V22 ? MakePhysicsWorld22() : MakePhysicsWorld21();
 }
 
@@ -793,6 +794,8 @@ void PhysicsWorld::ApplyVelocityChange(const VelocityChange& v) {
 // z_order 999 never collides with an object whose material is "immovable".
 bool PhysicsWorld::ShouldCollideObjects(const PhysObject* a, const PhysObject* b) const {
     if (a && b && (a->filterUsed || b->filterUsed) && (!(a->filterMask & b->filterCat) || !(b->filterMask & a->filterCat))) return false;   // setFilterMask / setFilterCategory
+    // (4.6) setFilterGroup in every game, not only Star Wars: two objects of the same group never touch (the group above 0 as in Star Wars, below 0 as Box2D's own groups)
+    if (a && b && a->groupIndex != 0 && a->groupIndex == b->groupIndex) return false;
     bool base = ShouldCollideBase(a, b);
     if (luaFilter && a && b) { int v = luaFilter(a, b); if (v == 0) return false; if (v == 1) return true; }
     return base;

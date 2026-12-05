@@ -21,6 +21,8 @@
 #undef max
 #endif
 
+extern "C" int stb_vorbis_decode_memory(const unsigned char* mem, int len, int* channels, int* sample_rate, short** output);   // third_party/stb/stb_vorbis.c
+
 namespace ab {
 
 namespace {
@@ -79,6 +81,23 @@ bool LoadAudioClip(const std::string& path, AudioClip& out, std::string* error) 
     std::ifstream file(path.c_str(), std::ios::binary);
     if (!file) { if (error) *error = "cannot open " + path; return false; }
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (bytes.size() > 4 && std::memcmp(bytes.data(), "OggS", 4) == 0) {   // (4.6) Ogg Vorbis (8.0.3), whatever the extension
+        int channels = 0, rate = 0;
+        short* pcm = nullptr;
+        int frames = stb_vorbis_decode_memory(bytes.data(), (int)bytes.size(), &channels, &rate, &pcm);
+        if (frames <= 0 || !pcm || channels < 1) { std::free(pcm); if (error) *error = "cannot decode " + path; return false; }
+        out.rate = rate;
+        if (channels > 2) {   // the mixer plays mono and stereo: the first two channels are kept
+            out.channels = 2;
+            out.samples.resize((size_t)frames * 2);
+            for (int i = 0; i < frames; i++) { out.samples[i * 2] = pcm[i * channels]; out.samples[i * 2 + 1] = pcm[i * channels + 1]; }
+        } else {
+            out.channels = channels;
+            out.samples.assign(pcm, pcm + (size_t)frames * channels);
+        }
+        std::free(pcm);
+        return true;
+    }
     if (EndsWith(path, ".mp3")) {
         mp3dec_t dec;
         mp3dec_file_info_t info;

@@ -322,6 +322,7 @@ static int GameMain(int argc, char** argv) {
     std::vector<Click> clicks;
     std::vector<std::pair<int, int>> wheels;     // test: --wheel <frame> <notches>
     std::vector<std::pair<int, std::string>> keys;   // test: --key <frame> <name>, a key press of 3 frames
+    std::vector<std::pair<int, std::string>> typed;  // test: --type <frame> <text>, the text typed (as the keyboard's text input gives it)
     std::vector<std::string> extraLua;            // v3.0: .lua files named on the command line (dragged onto the exe with an .apk / .ipa / the game): loaded like extra_scripts.lua
     std::vector<std::string> exeTargets;           // v3.3: .exe files named on the command line (dragged onto the engine): the engine takes their place (--restore-exe: gives them back)
     bool restoreExe = false, askNo = false;
@@ -341,6 +342,7 @@ static int GameMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--decrypt")) { decryptOnly = true; if (i + 1 < argc && argv[i + 1][0] != '-') decFolder = argv[++i]; }
         else if (!std::strcmp(argv[i], "--use-dec")) { useDec = true; if (i + 1 < argc && argv[i + 1][0] != '-') decFolder = argv[++i]; }
         else if (!std::strcmp(argv[i], "--key") && i + 2 < argc) { keys.push_back({std::atoi(argv[i + 1]), argv[i + 2]}); i += 2; }
+        else if (!std::strcmp(argv[i], "--type") && i + 2 < argc) { typed.push_back({std::atoi(argv[i + 1]), argv[i + 2]}); i += 2; }
         else if (!std::strcmp(argv[i], "--wheel") && i + 2 < argc) { wheels.push_back({std::atoi(argv[i + 1]), std::atoi(argv[i + 2])}); i += 2; }
         else if (!std::strcmp(argv[i], "--click") && i + 3 < argc) { float x = (float)std::atof(argv[i + 2]), y = (float)std::atof(argv[i + 3]); clicks.push_back({std::atoi(argv[i + 1]), x, y, x, y, 3}); i += 3; }
         else if (!std::strcmp(argv[i], "--drag") && i + 5 < argc) { clicks.push_back({std::atoi(argv[i + 1]), (float)std::atof(argv[i + 2]), (float)std::atof(argv[i + 3]), (float)std::atof(argv[i + 4]), (float)std::atof(argv[i + 5]), 30}); i += 5; }
@@ -613,6 +615,7 @@ static int GameMain(int argc, char** argv) {
     auto hasScript = [&](const char* name) { FILE* f = std::fopen((scripts + "/" + name).c_str(), "rb"); if (f) std::fclose(f); return f != nullptr; };
     const bool spaceLine = hasScript("blocks_planets.lua") || hasScript("blocks_tatooine.lua") || hasScript("PolaroidMode.lua");
     cfg.seasons4 = !commonScripts.empty() && !spaceLine;
+    cfg.classic8 = commonScripts.empty() && hasScript("ClassicEvents.lua");
     cfg.seasonsProduct = wc.product.find("Seasons") != std::string::npos;
     const bool friendsWheelSplit = wc.product.find("Friends") != std::string::npos;
     cfg.imagePath = wc.imagePath;
@@ -630,7 +633,21 @@ static int GameMain(int argc, char** argv) {
         bool ok = setCtx && setCtx((HANDLE)-4);            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
         if (!ok) ok = SetProcessDPIAware() != 0;
         std::printf("dpi awareness: %s\n", ok ? "on" : "not set (already fixed by the system or the exe's compatibility settings)");
-        std::printf("engine build: %s %s\n", __DATE__, __TIME__);
+        {   // (4.6) the time the exe itself was written: __DATE__ / __TIME__ only changed when this file was compiled again, so a rebuild of
+            // any other part kept showing an older time
+            char exePath[MAX_PATH] = {0};
+            GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+            WIN32_FILE_ATTRIBUTE_DATA fa;
+            SYSTEMTIME st;
+            if (GetFileAttributesExA(exePath, GetFileExInfoStandard, &fa)) {
+                FILETIME lt;
+                FileTimeToLocalFileTime(&fa.ftLastWriteTime, &lt);
+                FileTimeToSystemTime(&lt, &st);
+                std::printf("engine build: %04d-%02d-%02d %02d:%02d:%02d\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+            } else {
+                std::printf("engine build: %s %s\n", __DATE__, __TIME__);
+            }
+        }
         SDL_SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
         SDL_SetHint("SDL_WINDOWS_DPI_SCALING", "0");
     }
@@ -802,6 +819,9 @@ static int GameMain(int argc, char** argv) {
         input.ReleaseAll();
     };
     if (startFps >= 0) platform.fpsLimit = startFps;
+    // (4.6) 8.0.3 moves much of its menus by a fixed step a frame (the Daily Challenge shine turns 0.01 a frame), made for the phone's 60 frames a second:
+    // it runs at 60 unless --fps or the fps console command says otherwise
+    else if (host.IsClassic8()) platform.fpsLimit = 60;
     if (startVsync == 1) platform.vsync = true;
     bool startupDone = false;
     Uint64 limiterLast = SDL_GetPerformanceCounter();
@@ -857,7 +877,9 @@ static int GameMain(int argc, char** argv) {
                         SDL_GetMouseState(&mx, &my); SDL_GetWindowSize(window, &ww2, &wh2);
                         overProfile = ww2 > 0 && (float)mx / (float)ww2 >= 0.77f;
                     }
-                    if (!friendsWheelSplit || overProfile) input.Wheel((float)e.wheel.y);
+                    // (4.6) 8.0.3 zooms with the scripts' own camera (5% a notch); Shift makes it a quarter of that, as Shift slows the other games' wheel zoom
+                    const float notch = (host.IsClassic8() && (SDL_GetModState() & KMOD_SHIFT)) ? 0.25f : 1.0f;
+                    if (!friendsWheelSplit || overProfile) input.Wheel((float)e.wheel.y * notch);
                     if (!overProfile) { platform.SetWheelFine((SDL_GetModState() & KMOD_SHIFT) != 0); platform.Wheel(e.wheel.y); }
                     break;
                 }
@@ -916,9 +938,21 @@ static int GameMain(int argc, char** argv) {
         if (platform.ExitRequested()) running = false;
         for (size_t i = 0; i < wheels.size(); i++)
             if (wheels[i].first == frame) { input.Wheel((float)wheels[i].second); platform.Wheel(wheels[i].second); }
+        for (size_t i = 0; i < typed.size(); i++) if (typed[i].first == frame) platform.TextTyped(typed[i].second);
         for (size_t i = 0; i < keys.size(); i++) {
-            if (keys[i].first == frame) input.KeyDown(KeyIndex(keys[i].second));
-            if (keys[i].first + 3 == frame) input.KeyUp(KeyIndex(keys[i].second));
+            // (4.6) --key <frame> SHIFT+9: the keys of a combination go down together (in the order given) and up together three frames later
+            if (keys[i].first == frame || keys[i].first + 3 == frame) {
+                const std::string& combo = keys[i].second;
+                size_t start = 0;
+                while (start <= combo.size()) {
+                    size_t plus = combo.find('+', start);
+                    if (plus == start) plus = combo.find('+', start + 1);   // a lone "+" key
+                    std::string part = combo.substr(start, plus == std::string::npos ? std::string::npos : plus - start);
+                    if (keys[i].first == frame) input.KeyDown(KeyIndex(part)); else input.KeyUp(KeyIndex(part));
+                    if (plus == std::string::npos) break;
+                    start = plus + 1;
+                }
+            }
         }
         for (size_t i = 0; i < clicks.size(); i++) {
             const Click& c = clicks[i];
@@ -979,7 +1013,7 @@ static int GameMain(int argc, char** argv) {
         }
         Uint64 beforeSwap = SDL_GetPerformanceCounter();
         SDL_GL_SwapWindow(window);
-        if (!shotFrames && platform.fpsLimit > 0) {              // fps N: wait out the rest of the frame (sleep while there is time, then spin)
+        if ((!shotFrames || startFps > 0) && platform.fpsLimit > 0) {              // fps N: wait out the rest of the frame (sleep while there is time, then spin)
             Uint64 freq = SDL_GetPerformanceFrequency(), target = freq / (Uint64)platform.fpsLimit;
             for (;;) {
                 Uint64 t = SDL_GetPerformanceCounter();

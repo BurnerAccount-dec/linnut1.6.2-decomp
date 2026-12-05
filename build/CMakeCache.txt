@@ -17,6 +17,9 @@
 //Build the angrybirds window executable (needs SDL2)
 AB_BUILD_WINDOW:BOOL=ON
 
+//Build the .gdf as a replacement for the retail Angry Birds.gdf
+AB_GDF_RETAIL:BOOL=OFF
+
 //Path to a program.
 CCACHE_BINARY:FILEPATH=CCACHE_BINARY-NOTFOUND
 
@@ -571,13 +574,16 @@ ab_input_LIB_DEPENDS:STATIC=general;lua51;
 ab_lua_LIB_DEPENDS:STATIC=general;lua51;general;ab_game;general;ws2_32;
 
 //Dependencies for the target
-ab_physics_LIB_DEPENDS:STATIC=general;ab_physics_b2v21;general;ab_physics_b2v22;general;ab_game;
+ab_physics_LIB_DEPENDS:STATIC=general;ab_physics_b2v21;general;ab_physics_b2v22;general;ab_physics_b2v23;general;ab_game;
 
 //Dependencies for the target
 ab_physics_b2v21_LIB_DEPENDS:STATIC=general;box2d;general;ab_game;
 
 //Dependencies for the target
 ab_physics_b2v22_LIB_DEPENDS:STATIC=general;box2d22;general;ab_game;
+
+//Dependencies for the target
+ab_physics_b2v23_LIB_DEPENDS:STATIC=general;box2d23;general;ab_game;
 
 //Dependencies for the target
 ab_video_LIB_DEPENDS:STATIC=general;h264bsd;

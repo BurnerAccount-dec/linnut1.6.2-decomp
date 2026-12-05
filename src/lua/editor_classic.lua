@@ -8,6 +8,12 @@ local function freeJointName(base)
 	while objects.joints[base .. "_" .. n] ~= nil do n = n + 1 end
 	return base .. "_" .. n
 end
+-- (4.6) a level's own editor zoom limits (editorZoom in the level file) come with it when it loads
+if engine ~= nil and engine.on ~= nil then
+	engine.on("levelLoaded", function()
+		if objects ~= nil and _G.type(loadedObjects) == "table" then objects.editorZoom = loadedObjects.editorZoom end
+	end)
+end
 
 function updateEditor(dt, time)
 	-- an empty slot of the editor's level list has no file: the game's loadLevelInternal then returns early and never clears this flag, so the next level you pick would never load
@@ -25,15 +31,99 @@ function updateEditor(dt, time)
 		editor = { drawOneLayer = false, currentLayer = 0 }
 	end
 
+	-- (4.6) typed joint values: with the joint window open, Return starts typing a value for the first field it shows (Speed, MaxTorque, Lower,
+	-- Upper, Frequency, Damping, the timer, the anchors); Up / Down pick another field, Return sets it, Escape leaves it as it was
+	local jointValueFields = { {"motorSpeed", "motorSpeed", "Speed: "}, {"maxTorque", "maxTorque", "MaxTorque: "}, {"lowerLimit", "lowerLimit", "Lower: "},
+		{"upperLimit", "upperLimit", "Upper: "}, {"frequency", "frequency", "Frequency: "}, {"damping", "dampingRatio", "Damping: "},
+		{"destroyTimer", "destroyTimer", "Annihilation(!) timer: "}, {"anchorX1", "x1", "x: "}, {"anchorY1", "y1", "y: "}, {"anchorX2", "x2", "x: "}, {"anchorY2", "y2", "y: "} }
+	if editorJointPage then
+		local j = editorJointPage.selectedJoint or editor.newJoint
+		local fields = {}
+		if j ~= nil then
+			for _, f in _G.ipairs(jointValueFields) do
+				if editorJointPage.items[f[1]] ~= nil and editorJointPage.items[f[1]].visible then fields[#fields + 1] = f end
+			end
+		end
+		-- leaving a field gives it back its own text (with the value typed, when Return set one)
+		if typedJoint ~= nil and typedJoint.field ~= nil and (typedJoint.joint ~= j or #fields == 0 or keyPressed["UP"] or keyPressed["DOWN"] or keyPressed["RETURN"] or keyPressed["ESCAPE"]) then
+			local item, f = editorJointPage.items[typedJoint.field[1]], typedJoint.field
+			local n = keyPressed["RETURN"] and _G.tonumber(textInputFields["jointValue"]) or nil
+			if n ~= nil and typedJoint.joint == j then
+				j[f[2]] = n
+				if j == editorJointPage.selectedJoint and j.name ~= nil and f[2] ~= "destroyTimer" and f[2]:sub(1, 1) ~= "x" and f[2]:sub(1, 1) ~= "y" then
+					setJointParameters({ name = j.name, [f[2]] = n })
+				end
+				levelSaved = false
+				if item ~= nil then item.text = f[3] .. n end
+			elseif item ~= nil then
+				item.text = typedJoint.oldText
+			end
+			textInputFields["jointValue"] = ""
+			typedJoint.field = nil
+			if typedJoint.joint ~= j or #fields == 0 or keyPressed["RETURN"] or keyPressed["ESCAPE"] then
+				removeTextInputField("jointValue")
+				typedJoint = nil
+				jointValueEscape = keyPressed["ESCAPE"]     -- the Escape that ends typing does not close the window when it is let go
+				keyPressed["RETURN"], keyPressed["ESCAPE"] = nil, nil
+			end
+		end
+		if jointValueEscape and keyReleased["ESCAPE"] then keyReleased["ESCAPE"] = nil jointValueEscape = nil end
+		if typedJoint == nil and j ~= nil and #fields > 0 and keyPressed["RETURN"] then
+			typedJoint = { joint = j, at = 1 }
+			createTextInputField("jointValue")
+			textInputFields["jointValue"] = ""
+			activateTextInputField("jointValue")
+			keyPressed["RETURN"] = nil
+		end
+		if typedJoint ~= nil then
+			if keyPressed["DOWN"] then typedJoint.at = typedJoint.at % #fields + 1 end
+			if keyPressed["UP"] then typedJoint.at = (typedJoint.at - 2) % #fields + 1 end
+			if typedJoint.at > #fields then typedJoint.at = 1 end
+			if typedJoint.field == nil then
+				typedJoint.field = fields[typedJoint.at]
+				typedJoint.oldText = editorJointPage.items[typedJoint.field[1]].text
+			end
+			-- the keys typed go to the field only: the editor's own keys (the numbers, Delete, Escape...) are not used meanwhile
+			for k, _ in _G.pairs(keyPressed) do if k ~= "LBUTTON" and k ~= "RBUTTON" then keyPressed[k] = nil end end
+			for k, _ in _G.pairs(keyReleased) do if k ~= "LBUTTON" and k ~= "RBUTTON" then keyReleased[k] = nil end end
+		end
+	end
+
+	-- (4.6) the editor's zoom limits, kept in the level (objects.editorZoom = { min = ..., max = ... }, saved with it): Page Up makes the zoom you see the
+	-- closest the editor zooms in, Page Down the farthest it zooms out; Shift + Page Up / Page Down takes that limit off again.
+	-- Without them tuning["editor.zoomMin"] / ["editor.zoomMax"] are used; the editor never zooms out past 0.05 (below 0 the level turned inside out)
+	if objects ~= nil and (keyPressed["PAGEUP"] or keyPressed["PAGEDOWN"]) then
+		objects.editorZoom = objects.editorZoom or {}
+		local key = keyPressed["PAGEUP"] and "max" or "min"
+		if keyHold["SHIFT"] then objects.editorZoom[key] = nil else objects.editorZoom[key] = worldScale end
+		if objects.editorZoom.min ~= nil and objects.editorZoom.max ~= nil and objects.editorZoom.min > objects.editorZoom.max then
+			objects.editorZoom.min, objects.editorZoom.max = objects.editorZoom.max, objects.editorZoom.min
+		end
+		-- (with both off it stays an empty table: nothing is written, and the limits the file had are not written back either)
+		levelSaved = false
+	end
 	if oldZoomLevel ~= zoomLevel then
 		worldScale = worldScale + zoomLevel - oldZoomLevel
+		local lz = objects ~= nil and _G.type(objects.editorZoom) == "table" and objects.editorZoom or {}
+		local zmin = _G.tonumber(lz.min) or (tuning and _G.tonumber(tuning["editor.zoomMin"])) or 0.05
+		local zmax = _G.tonumber(lz.max) or (tuning and _G.tonumber(tuning["editor.zoomMax"])) or nil
+		if zmin < 0.05 then zmin = 0.05 end
+		if worldScale < zmin then worldScale = zmin end
+		if zmax ~= nil and worldScale > zmax then worldScale = zmax end
 		setWorldScale(worldScale)
 		oldZoomLevel = zoomLevel
-	end	
+	end
 
 	updateScale()
 	cursorPhysics.x, cursorPhysics.y = screenToPhysicsTransform(cursor.x, cursor.y)
 	cursorWorld.x, cursorWorld.y = screenToWorldTransform(cursor.x, cursor.y)
+
+	-- (4.6) pages of extra scripts (the portal page of 12_portals.lua): a click a page takes is not seen by the rest of the editor
+	if editorPages then
+		for _, p in _G.ipairs(editorPages) do
+			if p.update and p.update(dt) then keyPressed["LBUTTON"], keyReleased["LBUTTON"] = nil, nil if keyHold then keyHold["LBUTTON"] = nil end end
+		end
+	end
 
 	--print("cp.x_ " .. cursorPhysics.x .. " - cp.y: " .. cursorPhysics.y .. "\n")
 	--print("cw.x_ " .. cursorWorld.x .. " - cw.y: " .. cursorWorld.y .. "\n")
@@ -550,6 +640,8 @@ function updateEditor(dt, time)
 	if selectedObjects ~= nil and #selectedObjects > 0 and not (selectedObjects[1] ~= nil and selectedObjects[1].controllable) and (keyPressed["7"] or keyPressed["8"] or keyPressed["9"] or keyPressed["0"]) then
 		for k, v in _G.pairs(selectedObjects) do
 			local o = objects.world[v.name]
+			-- Rio's marmosets come in fixed sizes and facings (their own definitions): 16_marmosets.lua swaps those on 0 / 9 and Shift + 9
+			if o ~= nil and o.definition ~= nil and _G.string.find(o.definition, "^Monkey") ~= nil and marmosets ~= nil and (keyPressed["9"] or (keyPressed["0"] and not keyHold["SHIFT"])) then o = nil end
 			if o ~= nil then
 				if keyPressed["0"] and keyHold["SHIFT"] then
 					setCollisionEnabled(v.name, o.collisionEnabled == false)
@@ -653,12 +745,18 @@ function updateEditor(dt, time)
 	oldCursor.y = cursor.y	
 	
 	if editorJointPage then editorJointPage:update(dt) end
+	if typedJoint ~= nil and typedJoint.field ~= nil then     -- the field being typed shows what is typed
+		local item = editorJointPage.items[typedJoint.field[1]]
+		if item ~= nil then item.text = "> " .. typedJoint.field[3] .. (textInputFields["jointValue"] or "") .. "_" end
+	end
 	drawGame()
 	if editorJointPage and not drawEditor then editorJointPage:draw() end   -- games with an exe-called drawEditor use __abDrawEditorPage below
+	if editorPages and not drawEditor then for _, p in _G.ipairs(editorPages) do if p.draw then p.draw() end end end
 --#endif
 end
 
 -- called by the engine after drawEditor() (Seasons and later), which repaints the whole game: the joint page must go on top of that
 function __abDrawEditorPage()
 	if editorJointPage then editorJointPage:draw() end
+	if editorPages then for _, p in _G.ipairs(editorPages) do if p.draw then p.draw() end end end
 end

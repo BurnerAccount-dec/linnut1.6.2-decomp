@@ -26,6 +26,7 @@ struct BootConfig {
     bool isLiteVersion = false;
     bool isBetaVersion = false;
     bool seasonsProduct = false;               // (4.2) the game is an Angry Birds Seasons: its backgrounds follow the camera's height by their parallax speed
+    bool classic8 = false;                     // (4.6) Angry Birds 8.x (the iPhone / iPad 8.0.3): one scripts folder, which the exe also gives as commonScriptPath
     bool seasons4 = false;                     // Seasons 4.x: commonScriptPath holds gamelogic.lua like Space / Star Wars, but it is neither of them
     bool showCursor = true;                    // config.lua: false means the game draws its own cursor (Seasons 2.2.0 reads the global showCursor)
 };
@@ -56,6 +57,7 @@ public:
     bool IsMobileData() const { return mobileData_; }
     bool IsSeasons6() const { return seasons6_; }   // 6.6.2 (iPhone): the native services of seasons6_natives.lua
     bool IsStella() const { return stella_; }   // an .ipa / .apk game: its scripts move many things by a fixed step per update
+    bool IsClassic8() const { return config_.classic8; }   // (4.6) Angry Birds 8.x (8.0.3): its exe has Box2D 2.3 (b2MotorJoint, b2RopeJoint, b2WheelJoint)
     bool IsFirstGame() const { return first_; }   // Angry Birds 1.0: no loadlist.lua, blocks start asleep
     bool Draw() { return Call("draw"); }
     void RunString(const char* code);             // test hook: runs a snippet among the scripts' globals

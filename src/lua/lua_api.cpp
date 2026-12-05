@@ -112,6 +112,13 @@ int l_print(lua_State* L) {
         else if (lua_isboolean(L, i)) out += lua_toboolean(L, i) ? "true" : "false";
         else out += luaL_typename(L, i);
     }
+    // (4.6) a script that prints the same line every frame (8.0.3's ground textures: "texture: GROUNDS_...") slowed the game down with console
+    // output: a line the same as the one before is counted instead, and the count is printed when another line comes
+    static std::string last;
+    static long repeats = 0;
+    if (out == last) { repeats++; return 0; }
+    if (repeats > 0) P(L)->Print("(the line above came " + std::to_string(repeats) + " more times)");
+    last = out; repeats = 0;
     P(L)->Print(out);
     return 0;
 }
@@ -134,6 +141,9 @@ int l_setResolution(lua_State* L) { P(L)->SetResolution(N(L, 1), N(L, 2)); retur
 int l_setIsMultitouchMouseWheelSimulationEnabled(lua_State* L) { P(L)->SetMouseWheelSimulation(B(L, 1)); return 0; }
 int l_doesMouseClickSetsTouchCount(lua_State* L) { lua_pushboolean(L, P(L)->MouseClickSetsTouchCount()); return 1; }
 int l_setEditing(lua_State* L) { P(L)->SetEditing(B(L, 1)); return 0; }
+// (4.6) isEditing(): whether the level editor is on, as the game last set it with setEditing. Registered by the games but never used by them
+// (it answered false before); scripts use it to tell the editor from play, which currentGameMode cannot do once updateEditor is wrapped
+int l_isEditing(lua_State* L) { lua_pushboolean(L, P(L)->IsEditing()); return 1; }
 int l_setGameOn(lua_State* L) { P(L)->SetGameOn(B(L, 1)); return 0; }
 
 // createThemeSprite(name, sprite, x, y, scaleX, scaleY, angle, speedX, layer) and friends
@@ -280,6 +290,10 @@ int l_nativeLoadLuaTable(lua_State* L) {
     if (lua_pcall(L, 0, 0, 0) != 0) { lua_pushnil(L); lua_insert(L, -2); return 2; }
     lua_pushnil(L);                        // a plain table for the game (pairs over it skips nothing)
     lua_setmetatable(L, -2);
+    if (lua_istable(L, 2)) {               // (4.6) Angry Birds 8.0.3: loadLuaTable(path, t, ...) puts what the file defines into t (AdventureMode builds blockTable so)
+        lua_pushnil(L);
+        while (lua_next(L, -2)) { lua_pushvalue(L, -2); lua_insert(L, -2); lua_settable(L, 2); }
+    }
     return 1;
 }
 int l_requireFile(lua_State* L);
@@ -885,6 +899,13 @@ bool IsSpaceData(lua_State* L) {
 
 void ReloadAllTables(lua_State* L) {
     if (IsSpaceData(L)) return;
+    {   // (4.6) Angry Birds 8.0.3 builds blockTable itself for each mode (ModeSystem: AdventureMode, MuseumMode), so the engine leaves it alone
+        PushEnv(L);
+        lua_getfield(L, -1, "ModeSystem");
+        const bool modes = lua_istable(L, -1);
+        lua_pop(L, 2);
+        if (modes) return;
+    }
     {   // v3.1: Angry Birds Stella loads its own block, material and theme files (scripts/definitions/, game_init.lua)
         PushEnv(L);
         lua_getfield(L, -1, "scriptPath");
@@ -4298,7 +4319,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"setRenderState", l_setRenderState}, {"drawRect", l_drawRect}, {"drawLine2D", l_drawLine2D},
         {"drawTexturedRect", l_nothing}, {"drawSome", l_nothing},
         {"drawGameNative", l_drawGameNative}, {"drawBackgroundNative", l_drawBackgroundNative},
-        {"drawForegroundNative", l_drawForegroundNative}, {"drawParticlesFiltered", l_drawParticlesFiltered}, {"readDataFile", l_readDataFile}, {"listDataFolder", l_listDataFolder}, {"setObjectDensity", l_setObjectDensity}, {"setDensity", l_setObjectDensity}, {"setAngleRAD", l_setAngleRAD}, {"setAngleDEG", l_setAngleDEG}, {"setObjectColor", l_setObjectColor}, {"resetObjectColor", l_resetObjectColor}, {"useAdditiveBlendingForObject", l_useAdditiveBlendingForObject}, {"doesFileExist", l_doesFileExist}, {"hasBody", l_hasBody}, {"getSystemTimeStamp", l_getSystemTimeStamp}, {"setPhysicsIterations", l_setPhysicsIterations}, {"setPhysicsEnabledNative", l_setPhysicsEnabledNative}, {"setFilterGroup", l_setFilterGroup}, {"setFriction", l_setFriction}, {"resizeCircle", l_resizeCircle}, {"resizeBox", l_resizeBox}, {"resizePolygon", l_resizePolygon}, {"setVisible", l_setVisible}, {"isVisible", l_isVisible}, {"inheritTeleportation", l_retailNoop}, {"setRestitution", l_setRestitution}, {"handleJointLimits", l_handleJointLimits}, {"getFullScreenWidth", l_getFullScreenWidth}, {"getFullScreenHeight", l_getFullScreenHeight}, {"performBitwiseOr", l_performBitwiseOr}, {"setWaterForceMultiplier", l_setWaterForceMultiplier}, {"getWaterForceMultiplier", l_getWaterForceMultiplier}, {"setBirdWaterDrag", l_setBirdWaterDrag}, {"setObjectWaterDrag", l_setObjectWaterDrag}, {"fileExistsInAppData", l_fileExistsInAppData}, {"loadTextFileToString", l_loadTextFileToString}, {"isGameOverlayActive", l_isGameOverlayActive}, {"clearScreen", l_retailNoop}, {"isEditing", l_false}, {"setRollingSound", l_retailNoop}, {"setRovioShelfAllowed", l_retailNoop}, {"setChannelCountLimit", l_retailNoop}, {"setOffsetedViewport", l_setOffsetedViewport}, {"refreshCurrentLocale", l_retailNoop}, {"recoverRenderObjects", l_retailNoop}, {"drawParticlesNative", l_drawParticlesNative}, {"drawMenuParticlesInAdvance", l_drawMenuParticlesInAdvance},
+        {"drawForegroundNative", l_drawForegroundNative}, {"drawParticlesFiltered", l_drawParticlesFiltered}, {"readDataFile", l_readDataFile}, {"listDataFolder", l_listDataFolder}, {"setObjectDensity", l_setObjectDensity}, {"setDensity", l_setObjectDensity}, {"setAngleRAD", l_setAngleRAD}, {"setAngleDEG", l_setAngleDEG}, {"setObjectColor", l_setObjectColor}, {"resetObjectColor", l_resetObjectColor}, {"useAdditiveBlendingForObject", l_useAdditiveBlendingForObject}, {"doesFileExist", l_doesFileExist}, {"hasBody", l_hasBody}, {"getSystemTimeStamp", l_getSystemTimeStamp}, {"setPhysicsIterations", l_setPhysicsIterations}, {"setPhysicsEnabledNative", l_setPhysicsEnabledNative}, {"setFilterGroup", l_setFilterGroup}, {"setFriction", l_setFriction}, {"resizeCircle", l_resizeCircle}, {"resizeBox", l_resizeBox}, {"resizePolygon", l_resizePolygon}, {"setVisible", l_setVisible}, {"isVisible", l_isVisible}, {"inheritTeleportation", l_retailNoop}, {"setRestitution", l_setRestitution}, {"handleJointLimits", l_handleJointLimits}, {"getFullScreenWidth", l_getFullScreenWidth}, {"getFullScreenHeight", l_getFullScreenHeight}, {"performBitwiseOr", l_performBitwiseOr}, {"setWaterForceMultiplier", l_setWaterForceMultiplier}, {"getWaterForceMultiplier", l_getWaterForceMultiplier}, {"setBirdWaterDrag", l_setBirdWaterDrag}, {"setObjectWaterDrag", l_setObjectWaterDrag}, {"fileExistsInAppData", l_fileExistsInAppData}, {"loadTextFileToString", l_loadTextFileToString}, {"isGameOverlayActive", l_isGameOverlayActive}, {"clearScreen", l_retailNoop}, {"isEditing", l_isEditing}, {"setRollingSound", l_retailNoop}, {"setRovioShelfAllowed", l_retailNoop}, {"setChannelCountLimit", l_retailNoop}, {"setOffsetedViewport", l_setOffsetedViewport}, {"refreshCurrentLocale", l_retailNoop}, {"recoverRenderObjects", l_retailNoop}, {"drawParticlesNative", l_drawParticlesNative}, {"drawMenuParticlesInAdvance", l_drawMenuParticlesInAdvance},
         {"setSprite", l_setSprite}, {"setMaterial", l_setMaterial}, {"setTexture", l_setTexture}, {"httpGet", l_httpGet}, {"httpGetAsync", l_httpGetAsync}, {"httpPoll", l_httpPoll}, {"listTuning", l_listTuning}, {"getTuning", l_getTuning}, {"isNetworkConnected", l_isNetworkConnected}, {"playLevelText", l_playLevelText}, {"setTheme", l_setTheme},
         {"clipText", l_clipText},
         {"startNewTrajectory", l_startNewTrajectory}, {"addToTrajectory", l_addToTrajectory},
