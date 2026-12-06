@@ -15,7 +15,7 @@ laserMod = {
 	waveShader = false,   -- (4.1.2.1) off: the shimmer is a full-screen pass over the background and took about half of the frame rate; set it to true for the shimmer
 	gravityZone = true,
 
-	birdNames = { "RedBigBird", "BIRD_BIG_BROTHER" },   -- a bird whose name or definition contains one of these can fire the laser (4.1.2: the Big Brother Bird; the Red Bird has Stella's ricochet, section 10)
+	birdNames = { "RedBigBird", "BIRD_BIG_BROTHER" },   -- a bird whose definition contains one of these can fire the laser (4.1.2: the Big Brother Bird; the Red Bird has Stella's ricochet, section 10)
 	slowFactor = 0.25,    -- the physics run at this speed while the laser is out (physicsSpeedFactor; 1 = normal)
 	slowTime = 0.6,       -- real seconds the slow motion and the beam last
 	maxRange = 1000,      -- the longest the beam can be, in physics units (the slingshot of the first level is at x = -12, its pigs at x = 42)
@@ -69,7 +69,8 @@ do
 
 	local function isRedBird(name, obj)
 		for _, p in ipairs(laserMod.birdNames) do
-			if find(name, p, 1, true) or find(obj.definition or "", p, 1, true) then return true end
+			-- the definition decides, not the object's name: a bird swapped on the slingshot keeps its old name
+			if find(obj.definition or "", p, 1, true) then return true end
 		end
 		return false
 	end

@@ -52,6 +52,7 @@ public:
     virtual void ApplyImpulse(float ix, float iy, float px, float py) = 0;
     virtual void ApplyForce(float fx, float fy, float px, float py) = 0;
     virtual void SetSensor(bool on) = 0;                 // every fixture
+    virtual void Refilter() {}                           // the contacts of every fixture are checked again (after setFilterGroup)
     virtual void SetMaxSpeed(float s) { (void)s; }   // v2.4: this body's own limit instead of the world's max translation (0: the world's)
     virtual void Touching(std::vector<PhysObject*>& out) const { (void)out; }   // v2.4: the objects on the other side of this body's touching contacts right now
     virtual bool Bounds(float& x0, float& y0, float& x1, float& y1) const = 0;   // union of the fixtures' boxes; false: no fixture

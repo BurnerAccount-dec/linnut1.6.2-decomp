@@ -585,14 +585,15 @@ private:
     void DrawSpriteAtRaw(const SpriteSheet& sheet, const Sprite& sp, float x, float y, int vAnchor, int hAnchor, bool sized, float width, float height);
     // v2.4: graphics settings of one target (see Platform::SetRenderOverride). Applied on top of the render state when a sprite is drawn for that target.
     struct RenderOverride {
-        bool alpha = false, tint[3] = {false, false, false}, skew = false, bend = false, z = false, blur = false, pixelate = false, blend = false, effect = false, rot = false, offset = false, lscale = false, lpivot = false, mirror = false, mirrorV = false;
-        float a = 1, t[3] = {1, 1, 1}, skewX = 0, skewY = 0, bendX = 0, bendY = 0, zv = 0, blurV = 0, pixV = 0, rotV = 0, offX = 0, offY = 0, lsx = 1, lsy = 1, lpx = 0, lpy = 0;
+        bool alpha = false, tint[3] = {false, false, false}, skew = false, bend = false, z = false, blur = false, pixelate = false, blend = false, effect = false, rot = false, offset = false, lscale = false, lpivot = false, mirror = false, mirrorV = false, addCopy = false;
+        float a = 1, t[3] = {1, 1, 1}, skewX = 0, skewY = 0, bendX = 0, bendY = 0, zv = 0, blurV = 0, pixV = 0, rotV = 0, offX = 0, offY = 0, lsx = 1, lsy = 1, lpx = 0, lpy = 0, add[3] = {0, 0, 0};
         int blendV = 0, effectV = 0;
     };
     std::map<std::string, RenderOverride> overrides_;
     std::string drawTag_, compoTag_;     // what is being drawn: "background", an object's name ...; the composite sprite whose parts are drawn
     struct TagScope { GamePlatform* g; std::string old; TagScope(GamePlatform* p, const std::string& t) : g(p), old(p->drawTag_) { g->drawTag_ = t; } ~TagScope() { g->drawTag_ = old; } };
     void ApplyOverride(const RenderOverride& o);
+    void DrawAddedColour(const SpriteSheet& sheet, const Sprite& spr, float x, float y, int vAnchor, int hAnchor, bool sized, float width, float height);
     // v3.3: shaders written by the user (shaders.cpp). The effect of the render state is 0..5 for the presets and 6 + the index for these.
     struct CustomShader { std::string name, path, source, error; int program = -1; float params[16] = {0}; long long stamp = 0; };
     std::vector<CustomShader> shaders_;

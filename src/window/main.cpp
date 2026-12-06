@@ -614,8 +614,11 @@ static int GameMain(int argc, char** argv) {
     // this engine has not seen) takes the Seasons 4.x line.
     auto hasScript = [&](const char* name) { FILE* f = std::fopen((scripts + "/" + name).c_str(), "rb"); if (f) std::fclose(f); return f != nullptr; };
     const bool spaceLine = hasScript("blocks_planets.lua") || hasScript("blocks_tatooine.lua") || hasScript("PolaroidMode.lua");
-    cfg.seasons4 = !commonScripts.empty() && !spaceLine;
-    cfg.classic8 = commonScripts.empty() && hasScript("ClassicEvents.lua");
+    // (4.8) Angry Birds 5.x (5.1.0 apk) is the 8.0.3 engine with its scripts split into scripts and scripts_common: ClassicEvents.lua with the subsystems api in common
+    auto hasCommon = [&](const char* name) { if (commonScripts.empty()) return false; FILE* f = std::fopen((commonScripts + "/" + name).c_str(), "rb"); if (f) std::fclose(f); return f != nullptr; };
+    const bool classic5 = hasScript("ClassicEvents.lua") && hasCommon("subsystemsapi.lua") && hasCommon("EventManager.lua");
+    cfg.seasons4 = !commonScripts.empty() && !spaceLine && !classic5;
+    cfg.classic8 = (commonScripts.empty() || classic5) && hasScript("ClassicEvents.lua");
     cfg.seasonsProduct = wc.product.find("Seasons") != std::string::npos;
     const bool friendsWheelSplit = wc.product.find("Friends") != std::string::npos;
     cfg.imagePath = wc.imagePath;

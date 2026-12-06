@@ -144,7 +144,7 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
 
     SetString("scriptPath", config_.scriptPath);
     if (!config_.commonScriptPath.empty()) SetString("commonScriptPath", config_.commonScriptPath);
-    if (config_.classic8) SetString("commonScriptPath", config_.scriptPath);   // (4.6) 8.0.3 reads its own scripts through commonScriptPath
+    if (config_.classic8 && config_.commonScriptPath.empty()) SetString("commonScriptPath", config_.scriptPath);   // (4.6) 8.0.3 reads its own scripts through commonScriptPath ((4.8) 5.x has a real one)
     if (IsSpaceDataFolder()) {          // Angry Birds Space (the PC game, or a single-folder build)
         if (!config_.commonScriptPath.empty()) SetString("commonScriptPath", config_.commonScriptPath);
         lua_getfield(L_, LUA_REGISTRYINDEX, "ab.env");
@@ -697,7 +697,7 @@ void ScriptHost::NewGlobalTable(const char* name) {
 // (encrypted) files, one assignment per entry (`Level27 = {...}`). The file runs in a table of its own and
 // that table, or the table inside it, becomes the global. A missing file means an empty table.
 bool ScriptHost::IsSpaceDataFolder() const {
-    if (!config_.commonScriptPath.empty()) return !config_.seasons4;
+    if (!config_.commonScriptPath.empty()) return !config_.seasons4 && !config_.classic8;   // (4.8) 5.x is the 8.0.3 line, not Space
     std::vector<uint8_t> bytes;            // a Space build that keeps everything in one scripts folder still has blocks_planets.lua
     return ab::ReadLuaFile(config_.scriptPath + "/blocks_planets.lua", bytes) && !bytes.empty();
 }
@@ -1014,8 +1014,8 @@ bool ScriptHost::LoadScripts() {
     }
     {   // v4.6: Angry Birds Seasons 6.6.2's native services (NativePlatformScore, NativeCloudPayment ...), only for its data (scripts/EventManager.lua and PC_DRM.lua)
         std::vector<uint8_t> probe, probe2, probe3;
-        if (ab::ReadLuaFile(config_.scriptPath + "/EventManager.lua", probe) && !probe.empty() && ab::ReadLuaFile(config_.scriptPath + "/subsystemsapi.lua", probe2) && !probe2.empty()
-            && ((ab::ReadLuaFile(config_.scriptPath + "/themes/theme51.lua", probe3) && !probe3.empty()) || config_.classic8)) {   // the 6.6.2 theme set (Classic 2.2.0, Hatchery and 8.0.3 share the other two files); (4.6) 8.0.3 is the same engine
+        if (config_.classic8 || (ab::ReadLuaFile(config_.scriptPath + "/EventManager.lua", probe) && !probe.empty() && ab::ReadLuaFile(config_.scriptPath + "/subsystemsapi.lua", probe2) && !probe2.empty()
+            && ((ab::ReadLuaFile(config_.scriptPath + "/themes/theme51.lua", probe3) && !probe3.empty()) || config_.classic8))) {   // the 6.6.2 theme set (Classic 2.2.0, Hatchery and 8.0.3 share the other two files); (4.6) 8.0.3 is the same engine; (4.8) so is 5.x, whose files are in scripts_common
             seasons6_ = true;
             { lua_pushboolean(L_, 1); SetEnvField("abObjectThis"); }   // (4.6) 6.6.2 and 8.0.3: BlockScriptManager.lua loads BlockEvents.lua into `this` as events, which must not replace the game's events table
             if (std::getenv("AB_NODEBUGKEYS")) { lua_pushboolean(L_, 1); SetEnvField("abNoDebugKeys"); }   // (4.7) 8.0.3 debug tools stay off
@@ -1037,7 +1037,7 @@ bool ScriptHost::LoadScripts() {
         } else { std::fprintf(stderr, "space editor: %s\n", lua_tostring(L_, -1)); lua_pop(L_, 1); }
         lua_pop(L_, 1);
     };
-    if (!config_.commonScriptPath.empty() && !config_.seasons4) {
+    if (!config_.commonScriptPath.empty() && !config_.seasons4 && !config_.classic8) {   // (4.8) not 5.x, the 8.0.3 line with scripts_common
         space_ = true;
         starWars_ = true;
         if (!LoadTableFile(L_, "starTable", config_.scriptPath + "/starLimits.lua", &error_)) return false;   // the star limits per level
@@ -1094,7 +1094,8 @@ bool ScriptHost::LoadScripts() {
         const char* files[] = {"/loadlist.lua", "/gamelogic.lua"};
         for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
             if (i == 0) { std::vector<uint8_t> ll; const std::string& sp = config_.scriptPath; const bool flat = sp.size() < 7 || sp.compare(sp.size() - 7, 7, "scripts") != 0; if (!ab::ReadLuaFile(config_.scriptPath + files[i], ll) || ll.empty()) { if (!flat) continue;   /* v3.1: Rio HD 2.0.0 has no loadlist.lua either (it builds its list in its script) but is not the first game: only a flat data folder is */ first_ = true; lua_pushnumber(L_, 0); SetEnvField("touches"); lua_pushboolean(L_, 1); SetEnvField("abBoxHalfExtents"); continue; } }   // Angry Birds 1.0 has no loadlist.lua: its gamelogic.lua loads its sheets itself
-            if (!RunFile(config_.scriptPath + files[i])) return false;
+            const bool fromCommon = i == 1 && config_.classic8 && !config_.commonScriptPath.empty();   // (4.8) 5.x keeps gamelogic.lua in scripts_common
+            if (!RunFile((fromCommon ? config_.commonScriptPath : config_.scriptPath) + files[i])) return false;
         }
     }
     // Angry Birds Seasons 6.6.2: no starLimits.lua (the limits come from the episode files), and blocks.lua is a script of its own
@@ -1377,7 +1378,7 @@ end
         "local env = _G.getfenv(1)\n") +
         // v3.1: Seasons 4.x's achievement processor sets tiny test limits (5 birds, 1 golden egg ...) when cheatsEnabled is on as it is made, so
         // every start unlocked Bird Slinger, Egg Hunter, Smash Maniac ...: there the cheats are on only for the two per-frame functions below
-        std::string(config_.seasons4 || mobileData_ ? "" : "env.cheatsEnabled = true\n") +   // v3.2: the phone data too (Angry Birds 2.0.0 for Android: Angry Birds Fan after 60 seconds)
+        std::string(config_.seasons4 || mobileData_ || config_.classic8 ? "" : "env.cheatsEnabled = true\n") +   // (4.8) not the 8.0.3 line (5.x apk): its own debug tools take the keys; v3.2: the phone data too (Angry Birds 2.0.0 for Android: Angry Birds Fan after 60 seconds)
         // the 3.x gamelogic loads menus/DebugConsole.lua when cheatsEnabled is already true at load time and then calls DebugConsole every frame: load it now
         (debugConsole ? std::string("if env.DebugConsole == nil and _G.type(env.loadLuaFileToObject) == \"function\" then env.loadLuaFileToObject(env.commonScriptPath .. \"/menus/DebugConsole.lua\", env.this, \"DebugConsole\") end\n") : std::string()) +
         // the same for Seasons 4.x's debugUtils.lua (its update runs every frame once cheatsEnabled is true)
@@ -1401,7 +1402,8 @@ end
         std::string("local init = env.initSubsystems\n") +
         (keepEditorOff ? std::string() : std::string("if not (env.Editor == nil and _G.type(init) == \"function\" and _G.string.find(_G.string.dump(init), \"Editor\", 1, true)) then env.showEditor = true end\n")) +
         std::string(
-        "local view = _G.setmetatable({releaseBuild = false" + std::string(config_.seasons4 || mobileData_ ? ", cheatsEnabled = true" : "") + "}, {__index = env, __newindex = env})\n"
+        // (4.8) the 8.0.3 line from an .apk (5.x) keeps its releaseBuild here: its debug tools come from seasons6_natives.lua, as 8.0.3's do
+        "local view = _G.setmetatable({" + std::string(config_.classic8 && !mobileData_ ? "" : "releaseBuild = false") + std::string(config_.seasons4 || mobileData_ ? ", cheatsEnabled = true" : "") + "}, {__index = env, __newindex = env})\n"
         "for _, name in _G.ipairs({\"update\", \"updateGame\"}) do\n"
         "    if _G.type(env[name]) == \"function\" then _G.setfenv(env[name], view) end\n"
         "end\n"

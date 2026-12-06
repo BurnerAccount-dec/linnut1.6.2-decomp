@@ -53,7 +53,8 @@ stellaMod = {
 	willow = {
 		duration = 4, durationAfterCollision = 4, durationAfterCollisionWhenAbilityActivated = 2, holdThresholdDuration = 0.15, damage = 200, damageFactors = "WillowAbilityDamageFactors",
 		spinSpeed = 220, minSpinSpeed = 10, delayBeforeAim = 0.1, useNewAbility = true, turnSpeed = -1.2, speedWhileTurning = 1,   -- times the speed the bird had when the ability started (Stella's own speeds are far lower than Classic's, so a fixed speed slowed the bird to a crawl)
-		 boostForce = 0.4, boostForceDuration = 2, keepSpeed = true,   -- (4.6) keepSpeed: she rolls on at the same speed after she hits something (only the direction changes), as in Stella; false lets the physics slow her down
+		 boostForce = 0.4, boostForceDuration = 2, keepSpeed = true,   -- (4.6) keepSpeed: she rolls on at the same speed after she hits something, as in Stella; false lets the physics slow her down
+		 reboundRate = 12,   -- (4.8) after a hit she turns back to the direction of her dash this fast (1 / seconds; 0 keeps the direction the hit gave her)
 		
 		aimDurationStable = 0.2, aimDurationSpeedUp = 3, aimSlowmo = 0.3, maxTurn = 360, densityWhenRolling = 1, sensorRadius = 0.35, aimLineLength = 10,
 	},
@@ -62,7 +63,7 @@ stellaMod = {
 		uniformExplosionForce = true, passThroughForce = 0.01, horizontalMovement = false, kickRotationPhysicsOffset = -0.5, bgDarkeningDuration = 1, bgDarkeningAmount = 0.4,
 		explosionScale = 400, passThroughScale = 400, hopX = 0.5, hopY = -1, ghostWidth = 0.6, ghostHeight = 0.4, aimHighlightIntensity = 0.5,
 		color = { 2, 1.2, 1 }, lightness = 0, speed = 3,
-		kickReferenceMass = 1, kickMaxSpeedBoost = 1.5, kickStrength = 4,   -- (4.6) kickStrength: how hard the kick hits (times the push the kick had before)
+		kickReferenceMass = 1, kickMaxSpeedBoost = 1.5, kickStrength = 10,   -- (4.6) kickStrength: how hard the kick hits (times the push the kick had before; 4.8: 10, was 4)
 		   -- (4.6) the kick pushes with the same force whatever it hits: a body of kickReferenceMass (a Classic wood block) gets the speed it always had, a heavier one less (a stone block, a pig), a lighter one more but at most kickMaxSpeedBoost times that
 	},
 	-- Stella's damage factors (definitions/damagefactors.lua), in Classic's materials: the bird carries one of these while an ability runs
@@ -698,7 +699,19 @@ do
 			local _, vx, vy = getVelocity(name)
 			local len = sqrt(vx * vx + vy * vy)
 			if S.boostTimer ~= nil or S.keep == nil then S.keep = max(S.keep or 0, len) end
-			if len > 0.001 and S.keep > 0 then setVelocity(name, vx / len * S.keep, vy / len * S.keep) S.dx, S.dy = vx / len, vy / len end
+			if len > 0.001 and S.keep > 0 then
+				local ux, uy = vx / len, vy / len
+				local r = c.reboundRate or 0
+				if r > 0 then   -- (4.8) the dash keeps its direction: a hit knocks her aside for a moment, then she swings back onto her line
+					local w = min(1, r * dt)
+					ux, uy = ux + (S.dx - ux) * w, uy + (S.dy - uy) * w
+					local l2 = sqrt(ux * ux + uy * uy)
+					if l2 > 0.001 then ux, uy = ux / l2, uy / l2 else ux, uy = S.dx, S.dy end
+				else
+					S.dx, S.dy = ux, uy
+				end
+				setVelocity(name, ux * S.keep, uy * S.keep)
+			end
 		end
 		S.sx, S.sy = o.x, o.y
 		local cx, cy, r = o.x, o.y, c.sensorRadius * u

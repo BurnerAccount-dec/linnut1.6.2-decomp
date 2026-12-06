@@ -926,7 +926,9 @@ void ReloadAllTables(lua_State* L) {
 // loadLevel(file) (0x40d2c0): the level file runs in a fresh, empty environment table; that table
 // becomes the global `loadedObjects`. A level that cannot be read leaves loadedObjects nil, which
 // the scripts handle ("level was not found").
+void ResetSavedObjectColors(lua_State* L);
 int l_loadLevel(lua_State* L) {
+    ResetSavedObjectColors(L);   // object colours belong to the level's objects: a new level (or a restart, same names) starts without them
     std::string file = S(L, 1);
     P(L)->BeginLevelLoad();
     ReloadAllTables(L);
@@ -4137,7 +4139,7 @@ int l_setOffsetedViewport(lua_State* L) { P(L)->SetViewportOffset((float)luaL_op
 // ---- Angry Birds Seasons 6.6.2 (iPhone exe, 0x56dec .. 0x51a78), the natives the older games do not have ----
 int l_setAngleRAD(lua_State* L) { P(L)->SetAngle(N(L, 1)); return 0; }                               // 0x56e5c: the draw state's angle, radians
 int l_setAngleDEG(lua_State* L) { P(L)->SetAngle(N(L, 1) * 0.017453292f); return 0; }                  // 0x56dec: the same, degrees
-// setObjectColor(name, r, g, b, a [, mode]) (0x5182c): colours the object's sprite. mode "colorize" (1), "colorizeAdditive" (3), anything else passes the picture
+// setObjectColor(name, r, g, b, a [, mode]) (0x5182c): colours the object's sprite. mode "colorize" (1) tints it, "colorizeAdditive" (3) adds the colour over it, anything else passes the picture
 // through (0). The colour it had is kept for resetObjectColor (0x519e4), which puts it back.
 struct SavedObjectColor { bool had = false; float r = 1, g = 1, b = 1, a = 1; bool blend = false; int blendV = 0; };
 static std::map<std::string, SavedObjectColor> g_savedObjectColors;
@@ -4145,6 +4147,8 @@ int l_setObjectColor(lua_State* L) {
     const std::string n = S(L, 1);
     if (!P(L)->HasObject(n)) return 0;
     float r = N(L, 2), g = N(L, 3), b = N(L, 4), a = N(L, 5);
+    // the games pass 0..255 (Seasons 6.6.2: setObjectColor(name, 247, 121, 255, 255, "colorizeAdditive")); 0..1 is kept for scripts that pass that
+    if (r > 1 || g > 1 || b > 1 || a > 1) { r /= 255; g /= 255; b /= 255; a /= 255; }
     const std::string mode = lua_isstring(L, 6) ? lua_tostring(L, 6) : "";
     if (!g_savedObjectColors.count(n)) {
         SavedObjectColor s; float x, y, z;
@@ -4153,11 +4157,14 @@ int l_setObjectColor(lua_State* L) {
         float bv; s.blend = P(L)->GetRenderOverride(n, 7, bv, x, y); s.blendV = (int)bv;
         g_savedObjectColors[n] = s;
     }
-    if (mode == "colorize" || mode == "colorizeAdditive") {
+    if (mode == "colorizeAdditive") {          // the colour (times a) is added over the sprite, which keeps its own pixels
+        P(L)->SetRenderOverride(n, 18, r * a, g * a, b * a);
+    } else if (mode == "colorize") {
+        P(L)->SetRenderOverride(n, 18, 0, 0, 0);
         P(L)->SetRenderOverride(n, 1, r, g, b);
         P(L)->SetRenderOverride(n, 10, 3, a, 0);
-        P(L)->SetRenderOverride(n, 7, mode == "colorizeAdditive" ? 1.0f : 0.0f, 0, 0);
     } else {
+        P(L)->SetRenderOverride(n, 18, 0, 0, 0);
         P(L)->SetRenderOverride(n, 1, 1, 1, 1);
         P(L)->SetRenderOverride(n, 10, 3, 1, 0);
     }
@@ -4169,10 +4176,21 @@ int l_resetObjectColor(lua_State* L) {
     if (it == g_savedObjectColors.end()) return 0;
     const SavedObjectColor s = it->second;
     g_savedObjectColors.erase(it);
-    P(L)->SetRenderOverride(n, 1, s.r, s.g, s.b);
+    if (s.had) P(L)->SetRenderOverride(n, 1, s.r, s.g, s.b); else P(L)->SetRenderOverride(n, 1, 1, 1, 1);   // no colour of its own: its picture as it is
     P(L)->SetRenderOverride(n, 10, 3, s.a, 0);
     P(L)->SetRenderOverride(n, 7, s.blend ? (float)s.blendV : 0.0f, 0, 0);
+    P(L)->SetRenderOverride(n, 18, 0, 0, 0);
     return 0;
+}
+void ResetSavedObjectColors(lua_State* L) {
+    for (const auto& kv : g_savedObjectColors) {
+        const SavedObjectColor& s = kv.second;
+        if (s.had) P(L)->SetRenderOverride(kv.first, 1, s.r, s.g, s.b); else P(L)->SetRenderOverride(kv.first, 1, 1, 1, 1);
+        P(L)->SetRenderOverride(kv.first, 10, 3, s.a, 0);
+        P(L)->SetRenderOverride(kv.first, 7, s.blend ? (float)s.blendV : 0.0f, 0, 0);
+        P(L)->SetRenderOverride(kv.first, 18, 0, 0, 0);
+    }
+    g_savedObjectColors.clear();
 }
 int l_useAdditiveBlendingForObject(lua_State* L) {   // 0x55854: the object is drawn with additive blending (or normally again)
     if (P(L)->HasObject(S(L, 1))) P(L)->SetRenderOverride(S(L, 1), 7, lua_toboolean(L, 2) ? 1.0f : 0.0f, 0, 0);

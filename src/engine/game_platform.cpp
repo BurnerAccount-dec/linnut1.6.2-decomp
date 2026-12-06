@@ -2406,6 +2406,7 @@ void GamePlatform::SetRenderOverride(const std::string& target, int what, float 
     case 15: o.lpivot = false; break;
     case 16: o.mirror = a != 0; break;
     case 17: o.mirrorV = a != 0; break;
+    case 18: o.addCopy = a > 0 || b > 0 || c > 0; o.add[0] = a; o.add[1] = b; o.add[2] = c; break;   // setObjectColor "colorizeAdditive": this colour is added over the sprite
     case 10: { int ch = (int)a; if (ch >= 0 && ch < 3) { o.tint[ch] = true; o.t[ch] = b; } else if (ch == 3) { o.alpha = true; o.a = b < 0 ? 0 : (b > 1 ? 1 : b); } break; }
     default: break;
     }
@@ -2523,6 +2524,7 @@ void GamePlatform::DrawSpriteAt(const SpriteSheet& sheet, const Sprite& spr, flo
                             for (const std::string* k : keys) { if (k->empty()) continue; auto ov = overrides_.find(*k); if (ov != overrides_.end()) ApplyOverride(ov->second); }
                             ApplyLayouts(spr, x, y, vAnchor, hAnchor, sized, width, height);
                             DrawSpriteAtRaw(sheet, spr, x, y, vAnchor, hAnchor, sized, width, height);
+                            DrawAddedColour(sheet, spr, x, y, vAnchor, hAnchor, sized, width, height);
                         }
                         inHook = false;
                         state_ = keep2;
@@ -2539,7 +2541,23 @@ void GamePlatform::DrawSpriteAt(const SpriteSheet& sheet, const Sprite& spr, flo
     for (const std::string* k : keys) { if (k->empty()) continue; auto it = overrides_.find(*k); if (it != overrides_.end()) ApplyOverride(it->second); }
     ApplyLayouts(spr, x, y, vAnchor, hAnchor, sized, width, height);
     DrawSpriteAtRaw(sheet, spr, x, y, vAnchor, hAnchor, sized, width, height);
+    DrawAddedColour(sheet, spr, x, y, vAnchor, hAnchor, sized, width, height);
     state_ = keep;
+}
+// a colour added over the sprite's own pixels (setObjectColor "colorizeAdditive"): the sprite drawn again, additively, in that colour
+void GamePlatform::DrawAddedColour(const SpriteSheet& sheet, const Sprite& spr, float x, float y, int vAnchor, int hAnchor, bool sized, float width, float height) {
+    const std::string* keys[3] = {&drawTag_, &compoTag_, &spr.name};
+    for (const std::string* k : keys) {
+        if (k->empty()) continue;
+        auto it = overrides_.find(*k);
+        if (it == overrides_.end() || !it->second.addCopy) continue;
+        RenderState keep = state_;
+        state_.tintR = it->second.add[0]; state_.tintG = it->second.add[1]; state_.tintB = it->second.add[2];
+        state_.blend = 1;
+        DrawSpriteAtRaw(sheet, spr, x, y, vAnchor, hAnchor, sized, width, height);
+        state_ = keep;
+        return;
+    }
 }
 
 void GamePlatform::DrawSpriteAtRaw(const SpriteSheet& sheet, const Sprite& spr, float x, float y, int vAnchor, int hAnchor, bool sized, float width, float height) {

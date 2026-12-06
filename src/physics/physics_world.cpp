@@ -250,7 +250,7 @@ void PhysicsWorld::SetObjectParameter(const std::string& n, int id, float value)
         case 15: o->disableImmovable = (int)value == 1; break;
         case 6: if (starWarsRules) o->bounceAmp = value; break;    // Star Wars +0x108: the multiplier of the hit wobble (blocks' bounceAmplitudeMultiplier)
         case 7: if (starWarsRules) o->bounceFreq = value; break;   // +0x104
-        case 36: o->groupIndex = (int)value; break;      // Star Wars: collisionGroupIndex (+0xf4)
+        case 36: o->groupIndex = (int)value; if (o->pbody) o->pbody->Refilter(); break;      // Star Wars: collisionGroupIndex (+0xf4)
         case 16:                                         // Star Wars: ignoreClassicGravity, the body's gravity scale (+0x8c) is 0 for 1, else 1
             if ((int)value == 1) { o->ownGravityMode = 2; o->ownGravityScale = 0; } else if (o->ownGravityMode == 2) o->ownGravityScale = 1;
             break;
@@ -314,6 +314,9 @@ void PhysicsWorld::SetObjectParameter(const std::string& n, int id, float value)
         o->gravMax = value;
     } else if (id == 27) {
         o->gravRadius = value;
+    } else if (id == 36) {
+        o->groupIndex = (int)value;      // setFilterGroup (Seasons 6.6.2 0x51a30): two objects of the same group never touch
+        if (o->pbody) o->pbody->Refilter();   // ... including two that touch already
     }
 }
 

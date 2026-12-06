@@ -19,6 +19,10 @@
 --   14_facebook_boomerang.lua (4.6): 4.0.0's unused facebookBoomerangMode, switched on for the boomerang bird (off by default)
 --   15_keep_blocks_awake.lua (4.6): wakes the blocks round an object that is removed, so they do not hang asleep in the air (off by default: the retail games have the bug)
 --   16_marmosets.lua (4.6): Rio's marmosets (the "monkey" materials): idle chatter, a scream when falling, their own destroyed sound, settings.marmosetsDestroyed
+--   18_bird_lineup.lua (4.8): Tab swaps the bird on the slingshot for the next of a list, with birds from other games (the Ice Bird of Space, its own pictures)
+--   19_shockwave_bird.lua (4.8): the Shockwave Black Bird of Seasons and Time Travel: its electric shockwave, electrocuted pigs and crackling flight
+--   20_teleport_bird.lua  (4.8): the Telebird of Seasons: hold to aim, release to warp it and the blocks around it to the crosshair
+--   21_bubbles_puffer.lua (4.8): the Pink Bird's bubbles and the Globe Bird's puff, from Time Travel
 --   native_drawing/*.lua      (4.5) not in the list: the engine's own drawing (backgrounds, foregrounds, the bird trail, the aiming aid dots) written in Lua, for mods that
 --                             want to change it; see the top of each of those files
 -- Loading it a second time does nothing.
@@ -45,6 +49,10 @@ extraScriptFiles = {
 	"14_facebook_boomerang.lua",
 	"15_keep_blocks_awake.lua",
 	"16_marmosets.lua",
+	"18_bird_lineup.lua",
+	"19_shockwave_bird.lua",
+	"20_teleport_bird.lua",
+	"21_bubbles_puffer.lua",
 }
 
 do

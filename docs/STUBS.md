@@ -48,6 +48,8 @@ Stella abilities: each activation makes a fresh state table, and only one abilit
 - `getHash` is the engine's own text hash, not the exe's.
 - `registerStoreStatusListener` does nothing (there is no store).
 - 8.0.3's QA page: the server is always "offline", the advertising id is empty, and `dynamic.totalmemory` counts the Lua heap only.
+- (4.8) The theme layer offsets of `ThemeSystem` are kept but not drawn: the water and foam of a theme stay in place.
+- (4.8) Angry Birds 5.1.0 (Android) reaches its main menu; its theme graphics stop in `loadLoadList`, so the menu has no background yet.
 - Seasons 6.6.2's collider types: only the pig rule (5 meets everything) is set; the exe's collision rules between the other types are not matched yet.
 
 ## Angry Birds 4.0 (PC)

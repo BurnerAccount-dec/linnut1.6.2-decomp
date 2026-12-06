@@ -405,12 +405,36 @@ end
 if rawget(env, "newPlayerRules") == nil then rawset(env, "newPlayerRules", { enableEpisodes = true }) end
 -- (4.6) 8.0.3's theme and camera services (ThemeSystem, CameraNative): the engine's own theme and camera calls
 local function call(name, ...) local f = rawget(env, name) or rawget(_G, name) if type(f) == "function" then return f(...) end end
+-- (4.8) addSecondsToTime(time, seconds): the time table (year, month, day, hour, minutes, seconds; as getCurrentTime gives) that many seconds later,
+-- a new table (the 6.6.2 exe registers it beside getTimeDifference; quests, power-up timers and the event dates use it)
+if rawget(env, "addSecondsToTime") == nil then
+    global("addSecondsToTime", function(t, s)
+        t = type(t) == "table" and t or {}
+        local n = os.time({ year = t.year or 1970, month = t.month or 1, day = t.day or 1, hour = t.hour or 0, min = t.minutes or 0, sec = t.seconds or 0 }) + (tonumber(s) or 0)
+        local d = os.date("*t", n)
+        return { year = d.year, month = d.month, day = d.day, hour = d.hour, minutes = d.min, seconds = d.sec }
+    end)
+end
+-- (4.8) Payment: the exe's global table that the store script (5.x iap_new.lua) hangs its callbacks on (_G.Payment.onPaymentProviderSelected ...); nothing calls them offline
+if rawget(env, "Payment") == nil then global("Payment", {}) end
+-- (4.8) ServerTime: 5.x's server clock (offers, events); offline it is not available and every time is the device's
+if rawget(env, "ServerTime") == nil then global("ServerTime", module({
+    isServerTimeAvailable = function() return false end, isAvailable = function() return false end,
+    getServerTime = function() return os.time() end, getTime = function() return os.time() end, getCurrentTime = function() return os.time() end,
+    getTimeZoneOffset = function() return 0 end,
+})) end
+-- (4.8) RovioAccount: 5.x reads the Rovio account from the global table (_G.RovioAccount) in its save wrapper; nobody is logged in, as with native.Account
+if rawget(env, "RovioAccount") == nil then global("RovioAccount", rawget(rawget(env, "native") or {}, "Account") or module({ isLoggedIn = function() return false end })) end
+local layerOffsets = {}
 global("ThemeSystem", module({
     setTheme = function(...) return call("setTheme", ...) end,
     drawBackground = function(...) return call("drawBackgroundNative", ...) end,
     drawForeground = function(...) return call("drawForegroundNative", ...) end,
     setThemeLayerColour = function(...) return call("setThemeLayerTintColour", ...) end,
-    getThemeLayerOffset = function() return 0, 0 end,
+    -- (4.8) getThemeLayerOffset(index, isBg) returns { x, y }, the offset setThemeLayerOffset(index, isBg, x, y) last gave that layer (0, 0 at first);
+    -- the level effects keep it as the layer's originalOffset and move the water and foam of a theme from it
+    getThemeLayerOffset = function(i, bg) local o = layerOffsets[(bg and "b" or "f") .. tostring(i)] return { x = o and o.x or 0, y = o and o.y or 0 } end,
+    setThemeLayerOffset = function(i, bg, x, y) layerOffsets[(bg and "b" or "f") .. tostring(i)] = { x = x or 0, y = y or 0 } end,
     -- createThemeSprite(name, sprite, x, y, speedX, scaleX, scaleY, angle, layer): 8.0.3 gives speedX before the scale; the engine's takes it after the angle
     createThemeSprite = function(name, sprite, x, y, speedX, sx, sy, angle, layer) return call("createThemeSprite", name, sprite, x, y, sx or 1, sy or 1, angle or 0, speedX or 0, layer or 0) end,
     modifyThemeSprite = function(...) return call("modifyThemeSprite", ...) end,

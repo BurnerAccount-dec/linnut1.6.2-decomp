@@ -96,6 +96,7 @@ public:
     void ApplyImpulse(float ix, float iy, float px, float py) override { Wake("ApplyImpulse"); b_->ApplyLinearImpulse(b2Vec2(ix, iy), b2Vec2(px, py) AB_B2_WAKE); }
     void ApplyForce(float fx, float fy, float px, float py) override { Wake("ApplyForce"); b_->ApplyForce(b2Vec2(fx, fy), b2Vec2(px, py) AB_B2_WAKE); }
     void SetRestitution(float r) override { for (b2Fixture* f = b_->GetFixtureList(); f; f = f->GetNext()) f->SetRestitution(r); }
+    void Refilter() override { for (b2Fixture* f = b_->GetFixtureList(); f; f = f->GetNext()) f->SetFilterData(f->GetFilterData()); }   // (this Box2D has no Refilter: setting the filter flags the contacts)
     void SetFriction(float f) override { for (b2Fixture* fx = b_->GetFixtureList(); fx; fx = fx->GetNext()) fx->SetFriction(f); }
     void ResizeCircle(float r) override {
         for (b2Fixture* fx = b_->GetFixtureList(); fx; fx = fx->GetNext())
