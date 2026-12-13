@@ -210,8 +210,7 @@ void b2BroadPhase::UpdatePairs(T* callback)
 		}
 	}
 
-	// Try to keep the tree balanced.
-	m_tree.Rebalance(4);
+	// AngryBirds.exe 1.6.2 (0x4dec10, Box2D 2.1.0): the pairs are sent and nothing else is done; 2.1.0 has no b2DynamicTree::Rebalance
 }
 
 template <typename T>

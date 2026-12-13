@@ -2810,6 +2810,20 @@ void GamePlatform::AddParticlesMode(const std::string& type, float amount, float
     for (size_t i = before; i < particles_.size(); i++) particles_[i].mode = mode;
 }
 
+// (4.9) Angry Birds Seasons 6.6.2: particles.addParticlesWithId(type, amount, x, y, w, h, angle, ignoreLimits, id, ...) adds particles that the
+// normal drawing leaves out; drawWorldParticlesWithId(id) draws them in the world (the Telebird power-up's sparks)
+void GamePlatform::AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id) {
+    size_t before = particles_.size();
+    AddParticles(type, amount, x, y, w, h, angle, ignoreLimits, false);
+    for (size_t i = before; i < particles_.size(); i++) particles_[i].id = id;
+}
+void GamePlatform::DrawParticlesWithId(const std::string& id) {
+    if (id.empty()) return;
+    particleId_ = id;
+    DrawParticlesOf(true, 0);
+    particleId_.clear();
+}
+
 // the three particle layers of the Star Wars scenes: behind the blocks, in front of the birds, and the notifications over the menus
 void GamePlatform::DrawParticlesFiltered(int filter) {
     menuParticlesByScript_ = true;
@@ -4730,6 +4744,7 @@ const GamePlatform::ParticleDef* GamePlatform::ParticleDefFor(const std::string&
     GetNumber(L, t, "minScaleEnd", d.minScaleEnd);
     GetNumber(L, t, "maxScaleEnd", d.maxScaleEnd);
     GetNumber(L, t, "lifeTime", d.lifeTime);
+    GetNumber(L, t, "acceleration", d.acceleration);
     lua_getfield(L, t, "animation");
     if (lua_type(L, -1) == LUA_TSTRING) d.animated = std::string(lua_tostring(L, -1)) == "lifeTime";
     lua_pop(L, 1);
@@ -4928,6 +4943,7 @@ void GamePlatform::UpdateParticles(float dt, bool removeBelowGround, int which) 
         const ParticleDef& d = *p.def;
         p.vx += d.gravityX * pGrav * dt;
         p.vy += d.gravityY * pGrav * dt;
+        if (d.acceleration != 0.0f) { p.vx += d.acceleration * p.vx * dt; p.vy += d.acceleration * p.vy * dt; }
         p.x += dt * p.vx;
         p.y += p.vy * dt;
         p.angle += p.angleVel * dt;
@@ -4979,6 +4995,7 @@ void GamePlatform::DrawParticlesOf(bool world, int second, int levelLayer) {
         if (levelLayer > 0 ? (!p.level || p.layer != levelLayer) : p.level) continue;
         if (second >= 0 && p.second != (second == 1)) continue;
         if (p.second && menuDrawnAhead_ && !drawingAhead_) continue;      // drawMenuParticlesInAdvance drew the menu list already this frame
+        if (p.id != particleId_) continue;                                // (4.9) particles with an id are drawn by their id only
         if (particleFilter_ == 3 ? p.mode != 3 : particleFilter_ > 0 && (p.mode == 3 || (particleFilter_ == 1) != (p.def && p.def->background))) continue;
         const SpriteSheet* sheet = nullptr;
         const Sprite* sp = sprites_.Find(p.sprite, &sheet);
@@ -5646,6 +5663,11 @@ bool GamePlatform::CanvasMakeSprite(const std::string& name, int width, int heig
 // A sprite with the shape of another one, filled with one colour: every pixel the source draws (alpha > 0) takes the colour and keeps its alpha times
 // the colour's. With an outline width only the pixels that close to the edge of the shape are kept. Returns the number of pixels of the shape, -1 when
 // the source sprite or its picture cannot be found.
+// the pixels of a sheet's picture: its file, or a Seasons 6.6.2 pixel stream (NAME.stream) decoded when the sheet was read
+static bool LoadSheetPixels(const std::string& path, Image& out, std::string* error) {
+    if (const Image* streamed = StreamAtlas(path)) { out = *streamed; return true; }
+    return LoadPngFile(path, out, error);
+}
 int GamePlatform::CreateSilhouette(const std::string& name, const std::string& source, float r, float g, float b, float a, int outline) {
     if (!backend_) return -1;
     const SpriteSheet* sheet = nullptr;
@@ -5653,7 +5675,7 @@ int GamePlatform::CreateSilhouette(const std::string& name, const std::string& s
     if (!sp || !sheet) return -1;
     Image whole;
     std::string error;
-    if (!LoadPngFile(sheet->directory + "/" + sheet->image, whole, &error)) { Print("createSilhouette: " + error); return -1; }
+    if (!LoadSheetPixels(sheet->directory + "/" + sheet->image, whole, &error)) { Print("createSilhouette: " + error); return -1; }
     const int w = sp->w, h = sp->h;
     if (w <= 0 || h <= 0) return -1;
     auto channel = [](float v) { return (uint8_t)std::lround(std::min(255.0f, std::max(0.0f, v > 1.0f ? v : v * 255.0f))); };
@@ -5737,7 +5759,7 @@ int GamePlatform::AddOutline(const std::string& name, const std::string& source,
         if (!sheet) return -1;
         Image whole;
         std::string error;
-        if (!LoadPngFile(sheet->directory + "/" + sheet->image, whole, &error)) { Print("addOutline: " + error); return -1; }
+        if (!LoadSheetPixels(sheet->directory + "/" + sheet->image, whole, &error)) { Print("addOutline: " + error); return -1; }
         src.width = w; src.height = h; src.rgba.assign((size_t)w * h * 4, 0);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {

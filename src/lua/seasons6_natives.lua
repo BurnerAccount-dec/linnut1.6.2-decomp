@@ -117,15 +117,117 @@ global("loadLoadList", function(res)
 end)
 global_loadLoadList = env.loadLoadList
 -- The Flash animations of the game (.anim files): loading, playing and drawing them is not done yet, so they answer "loaded" and show nothing.
-for _, name in ipairs({"flashAnimationPreLoad", "flashAnimationClose", "flashAnimationCloseAll", "flashAnimationPauseToLast", "flashAnimationReplaceImage",
-        "flashAnimationSeek", "flashAnimationSetAnimationParameters", "flashAnimationSetRotation", "flashAnimationSetScale", "flashAnimationSetShader",
-        "flashAnimationSetSpeed", "flashAnimationSetTranslation", "flashAnimationStop", "flashAnimationStopAll",
-        "updateFlashAnimation", "drawFlashAnimation"}) do
-    global(name, none)
+-- (4.9) The flash animations (animation/FlashAnimation.lua): animations/<name>.anim.json played under a tag. Each file has a node tree (children) and
+-- per action (comps[1].data.actions.<action>.clips) keyframed tracks per node: LinearFloat / LinearFloat2 are interpolated, the Discrete ones hold
+-- their value until the next key; times are in seconds. A tag is drawn at the point, rotation and scale of flashAnimationSetAnimationParameters.
+local flash = {}
+local function flashFile(name)
+    local root = tostring(rawget(env, "scriptPath") or ""):gsub("[/\\]*scripts[/\\]*$", "")
+    local function read(n)
+        local path = "animations/" .. n .. ".anim.json"
+        return env.abReadJson and (env.abReadJson(path) or env.abReadJson(root .. "/" .. path)) or nil
+    end
+    -- FlashAnimation passes the animation's name (TELEPORTING_ANIMATION); its file is the name in lower case (teleporting_animation)
+    return read(tostring(name)) or read(string.lower(tostring(name)))
 end
--- flashAnimationStart returns the length of the animation in seconds (the placeholder has none to play)
-global("flashAnimationStart", function() return 0 end)
-global("flashAnimationLoad", function() return 0 end)
+local function flashTrack(tr, time)
+    if tr == nil then return nil end
+    local keys = tr.keyframes
+    local prev = keys[1]
+    for i = 2, #keys do
+        local k = keys[i]
+        if k[1] > time then
+            if tr.type == "LinearFloat" then return prev[2] + (k[2] - prev[2]) * (time - prev[1]) / (k[1] - prev[1])
+            elseif tr.type == "LinearFloat2" then
+                local f = (time - prev[1]) / (k[1] - prev[1])
+                return { prev[2][1] + (k[2][1] - prev[2][1]) * f, prev[2][2] + (k[2][2] - prev[2][2]) * f }
+            end
+            return prev[2]
+        end
+        prev = k
+    end
+    return prev and prev[2]
+end
+global("flashAnimationPreLoad", function(name) flashFile(name) end)
+global("flashAnimationLoad", function(tag, name)
+    local t = flashFile(name)
+    if type(t) ~= "table" or t.children == nil or t.comps == nil then flash[tag] = nil return 0 end
+    flash[tag] = { data = t, time = 0, speed = 1, playing = false, x = 0, y = 0, rotation = 0, sx = 1, sy = 1 }
+    return 1
+end)
+global("flashAnimationStart", function(tag, action, mode)
+    local a = flash[tag]
+    if a == nil then return 0 end
+    local act = a.data.comps[1].data.actions[action or "start"]
+    if act == nil then return 0 end
+    local clip
+    for _, c in pairs(act.clips) do clip = c end
+    local length = 0
+    for _, tracks in pairs(clip.targets) do
+        for _, tr in pairs(tracks) do for _, k in ipairs(tr.keyframes) do if k[1] > length then length = k[1] end end end
+    end
+    a.targets, a.length, a.time, a.mode, a.playing = clip.targets, length, 0, mode, true
+    return length
+end)
+global("flashAnimationSeek", function(tag, time) local a = flash[tag] if a then a.time = time or 0 end end)
+global("flashAnimationSetSpeed", function(tag, speed) local a = flash[tag] if a then a.speed = speed or 1 end end)
+global("flashAnimationPauseToLast", function(tag) local a = flash[tag] if a then a.time, a.playing = a.length or 0, false end end)
+global("flashAnimationStop", function(tag) local a = flash[tag] if a then a.playing = false end end)
+global("flashAnimationStopAll", function() for _, a in pairs(flash) do a.playing = false end end)
+global("flashAnimationClose", function(tag) flash[tag] = nil end)
+global("flashAnimationCloseAll", function() flash = {} end)
+global("flashAnimationSetShader", function(tag, shader) local a = flash[tag] if a then a.shader = shader end end)
+global("flashAnimationSetTranslation", function(tag, x, y) local a = flash[tag] if a then a.x, a.y = x, y end end)
+global("flashAnimationSetRotation", function(tag, r) local a = flash[tag] if a then a.rotation = r end end)
+global("flashAnimationSetScale", function(tag, sx, sy) local a = flash[tag] if a then a.sx, a.sy = sx, sy or sx end end)
+global("flashAnimationSetAnimationParameters", function(tag, x, y, r, sx, sy)
+    local a = flash[tag]
+    if a then a.x, a.y, a.rotation, a.sx, a.sy = x, y, r or 0, sx or 1, sy or sx or 1 end
+end)
+global("flashAnimationReplaceImage", function(tag, from, to)
+    local a = flash[tag]
+    if a then a.images = a.images or {} a.images[from] = to end
+end)
+global("updateFlashAnimation", function(dt)
+    for _, a in pairs(flash) do
+        if a.playing and a.length then
+            a.time = a.time + (dt or 0) * a.speed
+            if a.time >= a.length then
+                if a.mode == "loop" and a.length > 0 then a.time = a.time % a.length else a.time, a.playing = a.length, false end
+            end
+        end
+    end
+end)
+global("drawFlashAnimation", function(tag)
+    local a = flash[tag]
+    if a == nil or a.targets == nil then return end
+    local res = rawget(_G, "res") or env.res
+    local function node(name)
+        local tr = a.targets[name] or {}
+        local p, s = flashTrack(tr.translation, a.time) or { 0, 0 }, flashTrack(tr.scale, a.time) or { 1, 1 }
+        return p[1], p[2], s[1], s[2], flashTrack(tr.rotation, a.time) or 0, flashTrack(tr.alpha, a.time) or 1, flashTrack(tr.sprite, a.time)
+    end
+    local function drawNode(n, px0, py0, psx, psy, pr, pa)
+        local x, y, sx, sy, r, al, sprite = node(n.name)
+        local c, s = math.cos(pr), math.sin(pr)
+        local nx, ny = px0 + (x * psx) * c - (y * psy) * s, py0 + (x * psx) * s + (y * psy) * c
+        local fsx, fsy, fr, fa = psx * sx, psy * sy, pr + r, pa * al
+        sprite = sprite and a.images and a.images[sprite] or sprite
+        if sprite and env.spriteExists and env.spriteExists(sprite) then
+            local w, h = res.getSpriteBounds(sprite)
+            local pvx, pvy = res.getSpritePivot(sprite)
+            -- setRenderState turns about the point it is given, measured from where the sprite is drawn: the part's own pivot
+            env.setRenderState(nx, ny, 1, 1, fr, pvx * fsx, pvy * fsy, fa)
+            res.drawSprite(sprite, -pvx * fsx, -pvy * fsy, "LEFT", "TOP", w * fsx, h * fsy)
+        end
+        for _, ch in ipairs(n.children or {}) do drawNode(ch, nx, ny, fsx, fsy, fr, fa) end
+    end
+    if a.shader == "additiveBlending" and env.setBlendMode then env.setBlendMode("additive") end
+    for _, root in ipairs(a.data.children) do drawNode(root, a.x, a.y, a.sx, a.sy, a.rotation, 1) end
+    if a.shader == "additiveBlending" and env.setBlendMode then env.setBlendMode("normal") end
+    env.setRenderState(0, 0, 1, 1, 0, 0, 0, 1)
+end)
+-- addFlashAnimation(animation, tag): the game's own scripts draw the animation (gamelogic.lua drawGame: animation:draw)
 global("addFlashAnimation", function() return 0 end)
 -- (4.6) 8.0.3's Flash animation player (AnimationWrapperNative): the animations load as empty ones that are never playing and draw nothing (like the placeholder above)
 global("AnimationWrapperNative", module({
@@ -240,7 +342,7 @@ do
 end
 -- Natives of the exe that draw or manage things this engine does not have yet answer "nothing to do" (drawing) or the offline answer.
 for _, name in ipairs({"changeObjectZLayer", "drawGameWorldSprite", "drawPigDaysVignette", "drawScreenParticlesWithId", "drawSpriteColoured", "drawSpriteCut",
-        "drawWorldParticlesWithId", "addParticlesWithId", "setSpotlightDim", "setSpotlightLimits", "setSpotlightPosition", "setThemeLayerTags",
+        "setSpotlightDim", "setSpotlightLimits", "setSpotlightPosition", "setThemeLayerTags",
         "printAutomation", "logVerbose", "showAlert", "setLoadingScreenActive", "startLoading", "postLoadLevel",
         "printloaded", "releaseTextGroup", "handleVersionUpdate", "cancelOperations", "cancelPackOperation", "syncInstallPack", "packStep",
         "refreshRovioCloudManager", "openPrivacyPage", "resetGameSettings", "resetUserData", "registerProductReferencePrice", "native_stopURLThread",

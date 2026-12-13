@@ -23,6 +23,12 @@ target_include_directories(lua51 PUBLIC third_party/lua)
 file(GLOB_RECURSE BOX2D_SOURCES third_party/box2d/Box2D/*.cpp)
 add_library(box2d STATIC ${BOX2D_SOURCES})
 target_include_directories(box2d PUBLIC third_party/box2d)
+# (4.9) AngryBirds.exe 1.6.2 was built with Visual C++ 2010 for x86 without SSE: its Box2D does its arithmetic on the x87 unit (fld / fmul / fstp at
+# 0x4e49f0, 0x4e4410, 0x4e8e80 ...), whose rounding differs from SSE's. A 32-bit Visual C++ build compiles this Box2D the same way (/arch:IA32);
+# a 64-bit build has no x87 code generation and keeps SSE.
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  target_compile_options(box2d PRIVATE /arch:IA32)
+endif()
 
 # Box2D 2.2.0 with the same constants: Angry Birds Rio and onwards. Its names carry a suffix (third_party/box2d22/Box2D/Common/b2Rename.h),
 # so both versions can be in one executable.

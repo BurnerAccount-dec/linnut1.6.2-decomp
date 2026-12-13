@@ -1050,9 +1050,11 @@ static const char *aux_upvalue (StkId fi, int n, TValue **val) {
   }
   else {
     Proto *p = f->l.p;
-    if (!(1 <= n && n <= p->sizeupvalues)) return NULL;
+    /* (4.9) a function from stripped bytecode (the games' compiled scripts) keeps no upvalue names: its upvalues are still
+       reachable (by number, named "") so a script can read and set them, as the debug library does for C functions */
+    if (!(1 <= n && n <= f->l.nupvalues)) return NULL;
     *val = f->l.upvals[n-1]->v;
-    return getstr(p->upvalues[n-1]);
+    return n <= p->sizeupvalues ? getstr(p->upvalues[n-1]) : "";
   }
 }
 

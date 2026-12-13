@@ -295,6 +295,9 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
             "    local scope = {on = false, drawn = false}\n"
             "    env.abScope = scope; _G.abScope = scope\n"
             "    env.drawSlingScopeNative = function(vx, vy, fy, _, _, dot)   -- Friends 2.0.0 adds (2, 0.07, \"PARTICLE_SLINGDOT\", ...): the dot sprite is the sixth\n"
+            // (4.9) Classic 8.0.3 (Slingshot.lua) passes one table: vx, vy, verticalForce, x, y, timer, birdName, dotSpriteName, scopeLength, hasAlphaDecay, alphaFactor
+            "        local start = nil\n"
+            "        if _G.type(vx) == \"table\" then local t = vx; vx, vy, fy, dot = t.vx, t.vy, t.verticalForce, t.dotSpriteName; if t.x and t.y then start = {x = t.x, y = t.y} end end\n"
             "        local g = _G.getfenv(2)   -- the game's globals (Friends keeps them in its own table)\n"
             "        local n = g.currentBirdName\n"
             "        local o = n and g.objects and g.objects.world and g.objects.world[n]\n"
@@ -316,6 +319,7 @@ ScriptHost::ScriptHost(Platform& platform, const BootConfig& config)
             "        local sx, sy = p.x, p.y\n"
             "        -- the bird is pushed back by the slingshot's pole base, so it leaves from where it is, not from where the rubber band was pulled: the retail scope starts from the pulled spot and is off there; tuning[\"scope.accurate\"] = 0 gives that back\n"
             "        if (env.tuning == nil or env.tuning[\"scope.accurate\"] ~= 0) and _G.type(o.x) == \"number\" and _G.type(o.y) == \"number\" then sx, sy = o.x, o.y end\n"
+            "        if start then sx, sy = start.x, start.y end   -- 8.0.3 gives the start point itself\n"
             "        g.simulateAimingAid(n, vx * m, vy * m, 150, sx, sy, 0, fy or 0)\n"
             "    end\n"
             "end\n"

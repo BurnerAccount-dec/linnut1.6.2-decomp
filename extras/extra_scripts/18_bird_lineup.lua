@@ -16,7 +16,7 @@ birdLineup = birdLineup or {
 	enabled = true,
 	key = "TAB",
 	birds = { "RedBird", "SmallBlueBird", "YellowBird", "BlackBird", "BasicBird2", "BoomerangBird", "RedBigBird", "IceBird",
-		"TeleportBird", "BlackBird_Shockwave", "PinkBird", "GlobeBird" },
+		"TeleportBird", "BlackBird_Shockwave", "PinkBird", "GlobeBird", "FinnBigBird" },
 	folder = "extra_birds",
 	ice = { thawTime = 5.95 },   -- Space (gamelogic.lua makeExplosion, freezingObjects.timer): frozen blocks are light blocks for thawTime seconds, then shatter
 }
@@ -174,6 +174,32 @@ do
 				puffedValues = { radius = 7.5, friction = 0.5, restitution = 0, density = 0.1, damageFactors = "GlobeBirdBigDamageFactors" },
 				collisionSound = "globe_hit", launchSound = "Globe_Bird_Launch_3", specialSound = "globe_special", selectionSound = "Globe_Bird_Selection_1",
 				unselectionSound = "bird_03_unselect", removeSound = "Globe_Bird_Death_remove_1" },
+		},
+		-- Tony (Big Brother Finn): Seasons 6.6.2, blocks/birds.lua FinnBigBird; his drop and landing shock are 22_tony.lua
+		FinnBigBird = {
+			sheets = { "seasons/INGAME_BIRDS_1.sheet.json", "seasons/INGAME_INGAME_FINN_1.sheet.json", "seasons/INGAME_POWERUPS_TELEPORT_1.sheet.json",
+				"seasons/INGAME_POWERUPS_TELEPORT_PNG_1.sheet.json", "seasons/INGAME_POWERUPS_SHOCKWAVE_1.sheet.json", "seasons/INGAME_POWERUPS_BIRDS_1_1.sheet.json",
+				"seasons/ANIMATION_FINN_TONY_1.sheet.json" },
+			restore = seasonsRestore,
+			check = "BIRD_BIG_BROTHER_FINN",
+			sounds = { braking_01 = "braking_01.ogg", bomb_drop_01 = "bomb_drop_01.ogg", megablast_01 = "megablast_01.ogg",
+				birds_tony_harrumph_01 = "birds_tony_harrumph_01.ogg" },
+			soundDir = "seasons",
+			-- Seasons 6.6.2 particles/finnBuff.lua
+			particles = {
+				finnBuff = { minScaleBegin = 1.5, maxScaleBegin = 2, sprites = { "BLUE_FEATHER_1", "BLUE_FEATHER_2", "BLUE_FEATHER_3" },
+					emitter_box = { minVelY = -1000, maxVelY = 1000, minVelX = -1000, maxVelX = 1000 }, minScaleEnd = 1.7, maxScaleEnd = 2.3,
+					gravityX = 0, gravityY = 0, acceleration = -6, minAngleVel = -8, maxAngleVel = 8, lifeTime = 1 },
+			},
+			def = { type = "circle", radius = 1.8, friction = 0.3, restitution = 0.01, density = 10, allowRoll = true, controllable = true, material = "red",
+				strength = 100, damageFactors = "RedBigBirdDamageFactors",
+				sprite = "BIRD_BIG_BROTHER_FINN", spriteFlying = "BIRD_BIG_BROTHER_FINN", spriteSpecial1 = "BIRD_BIG_BROTHER_DROP_FINN",
+				spriteSpecial2 = "BIRD_BIG_BROTHER_FLUFF_FINN", spriteAction = "HUD_ICON_NOTE", spriteScore = "10K_BLUE", spriteYell = "BIRD_BIG_BROTHER_YELL_FINN",
+				spriteBlink = "BIRD_BIG_BROTHER_BLINK_FINN",
+				finnShockTime = 0.5, finnShockForce = 10000, finnShockRadius = 6, finnShockJointDestructionRadius = 7, finnShockDamage = 6, finnShockDamageRadius = 13,
+				particles = "blueBuff", particlesAmountLimits = { 12, 20 }, particlesTrail = "redBirdTrail", collisionSound = "big_brother_collision",
+				launchSound = "big_brother_flying", specialSound = "big_brother_special", selectionSound = "big_brother_select",
+				unselectionSound = "bird_01_unselect", tutorialInfo = "TUTORIAL_16", floatability = 1, specialty = "CUSTOM", useLegacyCollisionPath = true },
 		},
 	}
 

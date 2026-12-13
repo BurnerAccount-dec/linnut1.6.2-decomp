@@ -323,6 +323,8 @@ public:
     virtual void SetObjectDensity(const std::string& n, float density) { (void)n; (void)density; }   // v2.5 (Star Wars setMass)
     virtual void AddParticlesMode(const std::string& type, float amount, float x, float y, float w, float h, float angle, int mode) { AddParticles(type, amount, x, y, w, h, angle); (void)mode; }
     virtual void DrawParticlesFiltered(int filter) { (void)filter; }                         // 1 background, 2 foreground, 3 notification
+    virtual void AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id) { (void)id; AddParticles(type, amount, x, y, w, h, angle, ignoreLimits); }   // (4.9) Seasons
+    virtual void DrawParticlesWithId(const std::string& id) { (void)id; }
     virtual void ResCreateCompoSpriteSet(const std::string& path) { (void)path; }
     virtual void ResReleaseCompoSpriteSet(const std::string& path) { (void)path; }
     virtual void ResCreateBitmapFont(const std::string& path) { (void)path; }

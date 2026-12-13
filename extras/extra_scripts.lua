@@ -23,6 +23,8 @@
 --   19_shockwave_bird.lua (4.8): the Shockwave Black Bird of Seasons and Time Travel: its electric shockwave, electrocuted pigs and crackling flight
 --   20_teleport_bird.lua  (4.8): the Telebird of Seasons: hold to aim, release to warp it and the blocks around it to the crosshair
 --   21_bubbles_puffer.lua (4.8): the Pink Bird's bubbles and the Globe Bird's puff, from Time Travel
+--   22_tony.lua           (4.9): Tony (Big Brother Finn) of Seasons: he brakes in the air, drops and sends a shock along the ground
+--   23_powerups.lua       (4.9): the power-ups of Angry Birds 4.0.0 (PC), run from its own scripts (copy 4.0.0's data into extra_powerups/40)
 --   native_drawing/*.lua      (4.5) not in the list: the engine's own drawing (backgrounds, foregrounds, the bird trail, the aiming aid dots) written in Lua, for mods that
 --                             want to change it; see the top of each of those files
 -- Loading it a second time does nothing.
@@ -53,6 +55,8 @@ extraScriptFiles = {
 	"19_shockwave_bird.lua",
 	"20_teleport_bird.lua",
 	"21_bubbles_puffer.lua",
+	"22_tony.lua",
+	"23_powerups.lua",
 }
 
 do

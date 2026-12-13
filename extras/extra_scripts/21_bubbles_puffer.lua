@@ -90,6 +90,7 @@ do
 		if bird.pinkTimer < particleTable.particles.sonicBoom.lifeTime then
 			if not bird.sonicBoom then
 				bird.sonicBoom = true
+				setObjectParameter(bird.name, 10, 1)      -- from here on she is drawn upright (no rotateWhileFlying)
 				setVelocity(bird.name, 0, 0)
 				addParticles(bird.name, "sonicBoom", 1)
 				play(blockTable.blocks[bird.definition].specialSound)

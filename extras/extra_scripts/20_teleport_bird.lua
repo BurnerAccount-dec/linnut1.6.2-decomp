@@ -195,7 +195,7 @@ do
 		if b.specialtyTriggered then b.drawRadius = nil return end
 		b.crossHairX, b.crossHairY = screenToPhysicsTransform(cursor.x, cursor.y)
 		if b.collided then
-			b.collideTimer = (b.collideTimer or 0) + dt
+			b.collideTimer = (b.collideTimer or 0) + 1      -- Seasons counts the holds after the collision, not seconds: the second one triggers
 			if b.collideTimer > 1 then
 				if b.updateFunction == fadeIn or b.updateFunction == fadeOut then b.updateFunction = nil end
 				trigger(b)

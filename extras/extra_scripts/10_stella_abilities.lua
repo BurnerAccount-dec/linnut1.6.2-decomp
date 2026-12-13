@@ -879,6 +879,7 @@ do
 		local fb = flyingBird
 		if fb == nil or fb.name == nil then return nil end
 		local o = objects.world[fb.name]
+		if fb.name == "HomingBird" then return nil end   -- (4.9) the Homing Hat's bird (Seasons names it HomingBird; its definition is RedBird) flies with the hat's own ability
 		local kind = o ~= nil and stellaMod.birds[o.definition or ""] or nil
 		if not kind then return nil end
 		local i = infoOf(fb.name, o)
@@ -970,7 +971,7 @@ do
 			end
 			return
 		end
-		if not first or i.used or i.disabled then return end
+		if not first or i.used or i.disabled or name == "HomingBird" then return end   -- (4.9) not the Homing Hat's bird (see candidate)
 		if kind == "stella" then       -- the last chance: the game almost stops for lastChanceDelayWhenColliding, in which the ability can still be started
 			local c = stellaMod.stella
 			i.lastChance = true

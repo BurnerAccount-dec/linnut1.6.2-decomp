@@ -47,6 +47,8 @@ extern "C" {
 }
 
 namespace ab {
+extern const unsigned char kSeasons6NativesLua[];   // (4.9) for installSeasons6Natives
+extern const unsigned int kSeasons6NativesLuaSize;
 extern const unsigned char kPiggyBankPng[];          // the picture of the purchase window (piggybank.png)
 extern const unsigned int kPiggyBankPngSize;
 extern const unsigned char kCompoImageLua[];
@@ -220,9 +222,7 @@ int l_requireFile(lua_State* L) {
     if (!lua_istable(L, -1)) { lua_pop(L, 1); lua_newtable(L); lua_pushvalue(L, -1); lua_setfield(L, LUA_REGISTRYINDEX, "ab.required"); }
     lua_getfield(L, -1, name.c_str());
     if (lua_toboolean(L, -1)) return 0;
-    lua_pop(L, 1);
-    lua_pushboolean(L, 1); lua_setfield(L, -2, name.c_str());
-    lua_pop(L, 1);
+    lua_pop(L, 2);
     lua_getfield(L, LUA_REGISTRYINDEX, "ab.env");
     std::string dirs[2];
     lua_getfield(L, -1, "scriptPath");       if (lua_isstring(L, -1)) dirs[0] = lua_tostring(L, -1); lua_pop(L, 1);
@@ -234,9 +234,16 @@ int l_requireFile(lua_State* L) {
         if (d.empty()) continue;
         path = d + "/" + name;
         if (ab::ReadLuaFile(path, bytes) && !bytes.empty()) break;
+        // (4.9) a folder named from the data folder (extra_powerups/40/scripts_common), as loadLuaFileToObject finds it
+        std::string alt = P(L)->ResolveDataFile(path);
+        if (alt != path && ab::ReadLuaFile(alt, bytes) && !bytes.empty()) break;
         bytes.clear();
     }
     if (bytes.empty()) return luaL_error(L, "requireFile: cannot find %s", name.c_str());
+    // (4.9) the file counts as loaded once it is found: a name not found (scriptPath / commonScriptPath pointing elsewhere at the time) can be asked for again
+    lua_getfield(L, LUA_REGISTRYINDEX, "ab.required");
+    lua_pushboolean(L, 1); lua_setfield(L, -2, name.c_str());
+    lua_pop(L, 1);
     if (luaL_loadbuffer(L, (const char*)bytes.data(), bytes.size(), ("@" + path).c_str()) != 0) return lua_error(L);
     // v3.1: on the phone the game's globals are Lua's own, and Seasons 4.1.0 reads what these files make as _G.name (`Scaling = _G.Scaling`,
     // _G.platform.Profiles): every global a required file adds is put in the real global table too
@@ -2213,6 +2220,19 @@ int l_populateAimingAid(lua_State* L) { float r = 0; P(L)->BodyCommand("", 22, 0
 int l_clearAimingAid(lua_State* L) { float r = 0; P(L)->BodyCommand("", 23, 0, r); return 0; }
 int l_updateBirdTrajectoryTable(lua_State* L) { float r = 0; P(L)->BodyCommand(lua_isstring(L, 1) ? lua_tostring(L, 1) : "BirdSimulation", 24, 0, r); return 0; }
 int l_spriteExists(lua_State* L) { lua_pushboolean(L, P(L)->SpriteExists(S(L, 1))); return 1; }
+// (4.9) installSeasons6Natives(g, env): runs the engine's Angry Birds Seasons 6.6.2 natives (seasons6_natives.lua) with g as its _G and env as the game
+// table, so a script can give Seasons code it loads into its own tables (extras/extra_scripts/23_powerups.lua) the natives the Seasons games get at start-up
+int l_installSeasons6Natives(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE); luaL_checktype(L, 2, LUA_TTABLE);
+    if (luaL_loadbuffer(L, (const char*)kSeasons6NativesLua, kSeasons6NativesLuaSize, "seasons6_natives.lua") != 0) return lua_error(L);
+    lua_newtable(L);                                   /* the chunk's globals: _G is g, everything else the real globals */
+    lua_pushvalue(L, 1); lua_setfield(L, -2, "_G");
+    lua_newtable(L); lua_pushvalue(L, LUA_GLOBALSINDEX); lua_setfield(L, -2, "__index"); lua_setmetatable(L, -2);
+    lua_setfenv(L, -2);
+    lua_pushvalue(L, 2);
+    lua_call(L, 1, 0);
+    return 0;
+}
 // (4.5) getAimingAidPoints() -> {{x=, y=}, ...} (metres), scale, sprite, speed, spawnTime, on (new dots are being made): what the engine's aiming aid draws its dots along
 int l_getAimingAidPoints(lua_State* L) {
     std::vector<float> xy; float scale, speed, spawn; std::string sprite; bool on;
@@ -4071,6 +4091,13 @@ int p_addParticlesWithProperties(lua_State* L) {       // (type, amount, x, y, w
     P(L)->AddParticlesOverride(S(L, 1), N(L, 2), N(L, 3), N(L, 4), N(L, 5), N(L, 6), N(L, 7), ov);
     return 0;
 }
+// (4.9) Angry Birds Seasons 6.6.2: particles.addParticlesWithId(type, amount, x, y, w, h, angle, ignoreLimits, id, ...): particles drawn only by
+// drawWorldParticlesWithId(id)
+int p_addParticlesWithId(lua_State* L) {
+    P(L)->AddParticlesWithId(S(L, 1), N(L, 2), N(L, 3), N(L, 4), N(L, 5), N(L, 6), N(L, 7), lua_toboolean(L, 8) != 0, lua_isstring(L, 9) ? lua_tostring(L, 9) : "");
+    return 0;
+}
+int l_drawWorldParticlesWithId(lua_State* L) { if (lua_isstring(L, 1)) P(L)->DrawParticlesWithId(lua_tostring(L, 1)); return 0; }
 // Star Wars: particles.native_addParticlesWithMode({definitionName, amount, x, y, w, h, angle, mode})
 int p_addParticlesWithMode(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -4324,7 +4351,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"checkJointLimits", l_checkJointLimits}, {"destroyJoint", l_destroyJoint},
         {"removeObject", l_removeObject}, {"savePersistentLuaFile", l_savePersistentLuaFile}, {"applyImpulse", l_applyImpulse}, {"applyForce", l_applyForce}, {"applyForceNative", l_applyForce}, {"setObjectDecoration", l_setObjectDecoration}, {"setNormalTrailSprite", l_setNormalTrailSprite}, {"setSpecialTrailSprite", l_setSpecialTrailSprite}, {"setSpriteRotation", l_setSpriteRotation}, {"setPivotOffset", l_setPivotOffset}, {"setTextureScale", l_setTextureScale}, {"setRecordVelocity", l_setRecordVelocity},
         {"setPosition", l_setPosition}, {"setStatic", l_setStatic}, {"setRotation", l_setRotation}, {"setVelocity", l_setVelocity},
-        {"setAngularVelocity", l_setAngularVelocity}, {"setLinearDamping", l_setLinearDamping}, {"clearShapesArray", l_clearShapesArray}, {"addBoxToCompoundList", l_addBoxToCompoundList}, {"addPolygonToCompoundList", l_addPolygonToCompoundList}, {"addLineToCompoundList", l_addLineToCompoundList}, {"addCircleToCompoundList", l_addCircleToCompoundList}, {"setCompoundShapeLinearDamping", l_setCompoundShapeLinearDamping}, {"setCompoundShapeParameter", l_setCompoundShapeParameter}, {"createCompoundObject", l_createCompoundObject}, {"finalizeCompoundObject", l_finalizeCompoundObject}, {"enableAimingAid", l_enableAimingAid}, {"setAimingAidSprite", l_setAimingAidSprite}, {"clearAimingAid", l_clearAimingAid}, {"populateAimingAid", l_populateAimingAid}, {"updateBirdTrajectoryTable", l_updateBirdTrajectoryTable}, {"simulateAimingAid", l_simulateAimingAid}, {"spriteExists", l_spriteExists}, {"setSensorGravityMask", l_setSensorGravityMask}, {"setRevertGravity", l_setRevertGravity}, {"setRevertGravityWithMultiplier", l_setRevertGravityWithMultiplier}, {"setObjectGravityCategory", l_setObjectGravityCategory},
+        {"setAngularVelocity", l_setAngularVelocity}, {"setLinearDamping", l_setLinearDamping}, {"clearShapesArray", l_clearShapesArray}, {"addBoxToCompoundList", l_addBoxToCompoundList}, {"addPolygonToCompoundList", l_addPolygonToCompoundList}, {"addLineToCompoundList", l_addLineToCompoundList}, {"addCircleToCompoundList", l_addCircleToCompoundList}, {"setCompoundShapeLinearDamping", l_setCompoundShapeLinearDamping}, {"setCompoundShapeParameter", l_setCompoundShapeParameter}, {"createCompoundObject", l_createCompoundObject}, {"finalizeCompoundObject", l_finalizeCompoundObject}, {"enableAimingAid", l_enableAimingAid}, {"setAimingAidSprite", l_setAimingAidSprite}, {"clearAimingAid", l_clearAimingAid}, {"populateAimingAid", l_populateAimingAid}, {"updateBirdTrajectoryTable", l_updateBirdTrajectoryTable}, {"simulateAimingAid", l_simulateAimingAid}, {"spriteExists", l_spriteExists}, {"installSeasons6Natives", l_installSeasons6Natives}, {"drawWorldParticlesWithId", l_drawWorldParticlesWithId}, {"setSensorGravityMask", l_setSensorGravityMask}, {"setRevertGravity", l_setRevertGravity}, {"setRevertGravityWithMultiplier", l_setRevertGravityWithMultiplier}, {"setObjectGravityCategory", l_setObjectGravityCategory},
         {"setSensorMinimumAndMaximumForces", l_setSensorMinimumAndMaximumForces}, {"setGravityForceMultiplier", l_setGravityForceMultiplier},
         {"getGravityForceMultiplier", l_getGravityForceMultiplier}, {"setAngularDamping", l_setAngularDamping},
         {"setFixedRotation", l_setFixedRotation}, {"setActive", l_setActive}, {"multiplyVelocity", l_multiplyVelocity}, {"setAsSensor", l_setAsSensor}, {"setSensor", l_setAsSensor}, {"setFilterMask", l_setFilterMask}, {"setFilterCategory", l_setFilterCategory},
@@ -4430,7 +4457,7 @@ void RegisterApi(lua_State* L, Platform* p) {
 
     static const Entry particles[] = {
         {"clear", p_clear}, {"addParticles", p_addParticles}, {"addLevelParticles", p_addLevelParticles}, {"setSoftLimit", p_setSoftLimit}, {"setHardLimit", p_setHardLimit},
-        {"native_addParticlesWithMode", p_addParticlesWithMode}, {"addParticlesWithScale", p_addParticlesWithScale}, {"addParticlesWithProperties", p_addParticlesWithProperties},
+        {"native_addParticlesWithMode", p_addParticlesWithMode}, {"addParticlesWithId", p_addParticlesWithId}, {"addParticlesWithScale", p_addParticlesWithScale}, {"addParticlesWithProperties", p_addParticlesWithProperties},
         {"clearMenuParticlesNative", p_clear}, {"clearGameParticlesNative", p_clear}, {"clearParticleCache", l_clearParticleCache},      // v3.1: Rio HD 2.0.0 calls these through _G.particles
     };
     lua_newtable(L);

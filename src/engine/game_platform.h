@@ -490,7 +490,9 @@ public:
     void DrawLevelParticles(int layer) override;
     void AddLevelParticles(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits) override;
     void AddParticlesOverride(const std::string& type, float amount, float x, float y, float w, float h, float angle, const ParticleOverride& ov) override;
-    void DrawParticlesOf(bool world, int second, int levelLayer = 0);          // second: -1 both lists, 0 the first, 1 the second
+    void DrawParticlesOf(bool world, int second, int levelLayer = 0);
+    void AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id) override;
+    void DrawParticlesWithId(const std::string& id) override;          // second: -1 both lists, 0 the first, 1 the second
 
     void SetObjectParameter(const std::string& n, int id, float v) override { Physics().SetObjectParameter(n, id, v); }
     void SetMaterial(const std::string& n, const std::string& m) override { Physics().SetMaterial(n, m); }
@@ -698,6 +700,7 @@ private:
         bool roundExplosions = false;   // Seasons 2.2.0 (0x428658): minVelX..maxVelX is a speed and the direction is random over the full circle
         float angleMinEmitter = 0, angleMaxEmitter = 0;
         float minScaleBegin = 0, maxScaleBegin = 0, minScaleEnd = 0, maxScaleEnd = 0, lifeTime = 0;
+        float acceleration = 0;   // Seasons (4.3.2 particle::Manager::update): after the gravity, the speed grows by speed * acceleration * dt (negative: it dies away)
         bool animated = false;
         // Angry Birds Space (0x493e20): the emitter angle range, the particle's own rotation range (minAngle / maxAngle, degrees), the emit area scale,
         // `useAngleFromSpawner` (the angle of the emitting object is added to the direction and the rotation), the def's own ignoreLimits and `background`
@@ -717,7 +720,9 @@ private:
         bool level = false;                     // the level list (0x30), drawn by drawLevelParticlesNative(layer)
         int layer = 1;
         int mode = -1;                          // Star Wars addParticlesWithMode: 3 is the notification layer
+        std::string id;                         // (4.9) Seasons addParticlesWithId: drawn only by drawWorldParticlesWithId(id)
     };
+    std::string particleId_;                    // (4.9) DrawParticlesWithId: the id drawn
     int particleFilter_ = 0;                    // DrawParticlesFiltered: 1 background, 2 foreground, 3 notification, 0 all
     const ParticleDef* ParticleDefFor(const std::string& type);
     void UpdateParticles(float dt, bool removeBelowGround = true, int which = -1);   // which: -1 all, 0 world+level lists, 1 menu list
