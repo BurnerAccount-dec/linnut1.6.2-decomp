@@ -2812,15 +2812,28 @@ void GamePlatform::AddParticlesMode(const std::string& type, float amount, float
 
 // (4.9) Angry Birds Seasons 6.6.2: particles.addParticlesWithId(type, amount, x, y, w, h, angle, ignoreLimits, id, ...) adds particles that the
 // normal drawing leaves out; drawWorldParticlesWithId(id) draws them in the world (the Telebird power-up's sparks)
-void GamePlatform::AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id) {
+// Seasons 6.6.2: addParticlesWithId(type, amount, x, y, w, h, angle, ignoreLimits, id, screen): screen particles (the power-ups' activation
+// picture) go in the menu list, which is not cleared below the ground as the level's are
+void GamePlatform::AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id, bool screen) {
     size_t before = particles_.size();
-    AddParticles(type, amount, x, y, w, h, angle, ignoreLimits, false);
+    AddParticles(type, amount, x, y, w, h, angle, ignoreLimits, screen);
     for (size_t i = before; i < particles_.size(); i++) particles_[i].id = id;
 }
 void GamePlatform::DrawParticlesWithId(const std::string& id) {
     if (id.empty()) return;
     particleId_ = id;
     DrawParticlesOf(true, 0);
+    particleId_.clear();
+}
+
+// Seasons 6.6.2's drawScreenParticlesWithId(id, _, scale): the screen (menu) particles given that id by addParticlesWithId, which the
+// game added at their place divided by the scale (PowerupEffect: the activation picture's burst, buff and smoke, the "background" id)
+void GamePlatform::DrawScreenParticlesWithId(const std::string& id, float scale) {
+    if (id.empty()) return;
+    particleId_ = id;
+    screenParticleScale_ = scale > 0 ? scale : 0;
+    DrawParticlesOf(false, -1);
+    screenParticleScale_ = 0;
     particleId_.clear();
 }
 
@@ -5001,7 +5014,7 @@ void GamePlatform::DrawParticlesOf(bool world, int second, int levelLayer) {
         const Sprite* sp = sprites_.Find(p.sprite, &sheet);
         if (!sp) continue;
         state_ = RenderState();
-        float cx = world ? camX_ : 0, cy = world ? camY_ : 0, ws = world ? worldScale_ : Tune(scripts_ ? scripts_->State() : nullptr, "menuParticles.scale", 1.0f);   // setMenuParticlesScale (0x40da80)
+        float cx = world ? camX_ : 0, cy = world ? camY_ : 0, ws = world ? worldScale_ : screenParticleScale_ > 0 ? screenParticleScale_ : Tune(scripts_ ? scripts_->State() : nullptr, "menuParticles.scale", 1.0f);   // setMenuParticlesScale (0x40da80)
         state_.tx = -cx / p.scale; state_.ty = -cy / p.scale;
         state_.sx = state_.sy = p.scale * ws;
         state_.angle = p.angle;

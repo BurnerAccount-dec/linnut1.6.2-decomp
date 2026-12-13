@@ -53,8 +53,14 @@ local function homingRadarAt60(draw)
 end
 engine.on("update", function(dt) homingSpinTime = homingSpinTime + (dt or 0) end)
 
+-- The Telebird is activated as Seasons activates an unlimited power-up (activateTeleport(true)): the supply here is unlimited. The
+-- function is the one Seasons' file has just set (s66g passes its writes on to the game, so s66g.activateTeleport would be this one)
+local function teleportUnlimited(activate)
+	return function(unlimited, ...) return activate(true, ...) end
+end
 -- The Boom Box: Seasons 6.6.2 drops its three crates inside the level's BoomBoxSpawnRect, which this game's levels (and Classic's own) do
--- not have. Here the three drop points are above three of the level's goals picked at random; a level with fewer goals uses them again
+-- not have. Here the three drop points are above three of the level's goals picked at random (a level with fewer goals uses them
+-- again), each found as Seasons finds its drop points
 local function boomBoxAboveGoals(activate)
 	return function(...)
 		local r = activate(...)
@@ -62,10 +68,16 @@ local function boomBoxAboveGoals(activate)
 		local goals = {}
 		for _, goal in _G.pairs(levelGoals) do goals[#goals + 1] = goal end
 		if _G.type(points) == "table" and #points == 0 and #goals > 0 then
+			-- each point is found by Seasons' own search (activateBoomBox's spawn function: a free place in the area, then down half a
+			-- unit at a time until the crate would touch something), in an area that is the goal's column from 20 units above it down to it
+			local _, spawn = _G.debug.getupvalue(activate, 3)
+			local area = objects.BoomBoxSpawnRect
 			for i = 1, 3 do
 				local goal = goals[_G.math.random(1, #goals)]
-				points[i] = { x = goal.x, y = goal.y - 10 }
+				objects.BoomBoxSpawnRect = { left = goal.x, right = goal.x, top = goal.y - 20, bottom = goal.y }
+				points[#points + 1] = spawn()
 			end
+			objects.BoomBoxSpawnRect = area
 			_G.table.sort(points, function(a, b) return a.x < b.x end)
 		end
 		return r
@@ -159,9 +171,9 @@ engine.on("levelLoaded", function()
 			loadLuaFileToObject("extra_powerups/s66/scripts/particles/" .. n .. ".lua", s66particles, n)
 		end
 		-- the power-ups' own particles (the intro's burst, buff and smoke, the Super Seed's, the King Sling's, the Bird Quake's, the
-		-- Shockwave's, the shop's): 4.0.0 PC's (its scripts/particles/), which this game does not have
+		-- Shockwave's, the shop's, the Shockwave's sparks (suctionAirFlowStarting)): 4.0.0 PC's (its scripts/particles/), which this game does not have
 		for _, n in _G.ipairs({ "powerupBuff", "powerupBurst", "powerupSmokeBuff", "superSeedActivation", "superSeedActivationBurst", "superSlingActivation",
-			"superSlingBurst", "superSlingTrail", "quake", "quake_smoke", "shockwaveBuff", "sonicBoom", "shopPowerupReceived" }) do
+			"superSlingBurst", "superSlingTrail", "quake", "quake_smoke", "shockwaveBuff", "sonicBoom", "shopPowerupReceived", "suctionAirFlowStarting", "suctionAirFlow" }) do
 			loadLuaFileToObject("extra_powerups/40/scripts/particles/" .. n .. ".lua", s66particles, n)
 		end
 		loadLuaFileToObject("extra_powerups/boombox_rects.lua", ab40, "rects51")   -- the Boom Box's TNT drop areas
@@ -174,6 +186,9 @@ engine.on("levelLoaded", function()
 		-- own sheets are loaded again after them, so only 4.0.0's new pictures stay
 		for _, f in _G.ipairs({ "INGAME_BIRDS_2.dat", "INGAME_TRANSPARENCY.dat", "INGAME_POWERUP_1.dat", "HUD_INGAME_1.dat", "BUTTONS_SHEET_1.dat" }) do _G.res.createSpriteSheet("extra_powerups/40/images/" .. f) end
 		_G.res.createCompoSpriteSet("extra_powerups/40/images/INGAME_COMPOSPRITES.dat")
+		-- the Mighty Eagle's results (the level complete page's feather, its glow and meter: EAGLE_METER_*, EAGLE_FEATHER_*, RESULT_ME_FEATHER_*)
+		-- are in Angry Birds 1.6.3's MENU_ELEMENTS_3, which this game's page names but does not have
+		_G.res.createSpriteSheet("extra_powerups/163/images/MENU_ELEMENTS_3.dat")
 		-- the Homing Hat's and the Boom Box's pictures: 4.0.0 PC ships none, so they are Seasons 6.6.2's (its own sheets, in extra_powerups/s66/images)
 		for _, f in _G.ipairs({ "POWERUP_ICONS_ITEMS_BIG_1", "POWERUP_ICONS_ITEMS_BIG_PNG_1", "INGAME_POWERUPS_HOMINGHAT_1", "INGAME_BASIC_BLOCKS_1", "INGAME_EXPLOSION_1_1", "SHOP_NEW_SHOP_UI_COMMON_1" }) do
 			_G.res.createSpriteSheet("extra_powerups/s66/images/" .. f .. ".sheet.json")
@@ -304,12 +319,6 @@ engine.on("levelLoaded", function()
 	-- 4.0.0's loadLevelInternal starts its game update, object update and object create lists afresh
 	for i = 1, 3 do _G.debug.setupvalue(ab40.loadLevelInternal, i, {}) end
 	initDelayedCallbacks()   -- 4.0.0's initLevel: callDelayed's list starts empty with each level
-	-- slingShotBasePosition is where the first bird stands (levelStartPosition is worked out from it the same way in both games)
-	local first = getNextBird(1)
-	local r = first ~= nil and objects.world[first] ~= nil and objects.world[first].radius or 0
-	local py = _G.select(2, _G.res.getSpritePivot("", "SLING_SHOT_01_BACK"))
-	local sh = _G.select(2, _G.res.getSpriteBounds("", "SLING_SHOT_01_BACK"))
-	slingShotBasePosition = { x = levelStartPosition.x, y = levelStartPosition.y + (sh - py) * physicsScale - r - 0.2 }
 
 	local keep = commonScriptPath
 	commonScriptPath = "extra_powerups/40/scripts_common"
@@ -329,7 +338,7 @@ engine.on("levelLoaded", function()
 				activateHomingHat, updateHomingHat, resetHomingHat = s66g.activateHomingHat or activateHomingHat, s66g.updateHomingHat and homingOnSteps(s66g.updateHomingHat) or updateHomingHat, s66g.resetHomingHat or resetHomingHat
 				if _G.rawget(env, "drawHoming") ~= nil and not homingRadarWrapped then homingRadarWrapped = true; drawHoming = homingRadarAt60(drawHoming) end
 				activateBoomBox, updateBoomBox, resetBoomBox = s66g.activateBoomBox and boomBoxAboveGoals(s66g.activateBoomBox) or activateBoomBox, s66g.updateBoomBox or updateBoomBox, s66g.resetBoomBox or resetBoomBox
-				activateTeleport, updateTeleport, resetTeleport = s66g.activateTeleport or activateTeleport, s66g.updateTeleport or updateTeleport, s66g.resetTeleport or resetTeleport
+				activateTeleport, updateTeleport, resetTeleport = s66g.activateTeleport and teleportUnlimited(s66g.activateTeleport) or activateTeleport, s66g.updateTeleport or updateTeleport, s66g.resetTeleport or resetTeleport
 				return
 			end
 			if seasonsFile then
@@ -354,7 +363,7 @@ engine.on("levelLoaded", function()
 				activateHomingHat, updateHomingHat, resetHomingHat = s66g.activateHomingHat or activateHomingHat, s66g.updateHomingHat and homingOnSteps(s66g.updateHomingHat) or updateHomingHat, s66g.resetHomingHat or resetHomingHat
 				if _G.rawget(env, "drawHoming") ~= nil and not homingRadarWrapped then homingRadarWrapped = true; drawHoming = homingRadarAt60(drawHoming) end
 				activateBoomBox, updateBoomBox, resetBoomBox = s66g.activateBoomBox and boomBoxAboveGoals(s66g.activateBoomBox) or activateBoomBox, s66g.updateBoomBox or updateBoomBox, s66g.resetBoomBox or resetBoomBox
-				activateTeleport, updateTeleport, resetTeleport = s66g.activateTeleport or activateTeleport, s66g.updateTeleport or updateTeleport, s66g.resetTeleport or resetTeleport
+				activateTeleport, updateTeleport, resetTeleport = s66g.activateTeleport and teleportUnlimited(s66g.activateTeleport) or activateTeleport, s66g.updateTeleport or updateTeleport, s66g.resetTeleport or resetTeleport
 				-- it uses methods of Seasons' PowerupManager (deactivatePassive ...): 4.0.0's manager is given those it does not have
 				local seasonsManager = {}
 				s66g.loadLuaFileToObject("extra_powerups/s66/scripts/powerups/PowerupManager.lua", seasonsManager, "")
@@ -364,10 +373,11 @@ engine.on("levelLoaded", function()
 				return
 			end
 			local r = load(path, name)
-			-- PowerupManager's init reads PowerupDefines.lua: Seasons 6.6.2's Telebird power-up is added to it, as Seasons' PowerupDefines.lua has it
+			-- PowerupManager's init reads PowerupDefines.lua: Seasons 6.6.2's Telebird power-up is added to it, as Seasons' PowerupDefines.lua has it,
+			-- but not upgradeable (Seasons' upgradeable power-ups show their level and experience in their activation picture; this game has no levels for them)
 			if _G.string.match(path, "/powerups/PowerupDefines%.lua$") then
 				g_powerupDefinitions.teleport = { initFunction = "activateTeleport", updateFunction = "updateTeleport", resetFunction = "resetTeleport", powerupName = "Teleport",
-					shopIcon = "SHOP_ELEMENT_TELEPORT", showInPowerupBar = false, upgradeable = true, filePath = "/powerups/Powerup_Teleport.lua", hudIcon = "INGAME_POWERUP_TELEPORT",
+					shopIcon = "SHOP_ELEMENT_TELEPORT", showInPowerupBar = false, upgradeable = false, filePath = "/powerups/Powerup_Teleport.lua", hudIcon = "INGAME_POWERUP_TELEPORT",
 					rewardIcon = "REWARD_POWERUP_TELEPORT", uiIcon = "INGAME_POWERUP_TELEPORT", powerupLogo = "SHOP_LOGO_TELEBIRD", allowActivationWhenNoBirdsLeft = true,
 					description = "TEXT_SHOP_TELEBIRD_DESCRIPTION", rewardProbabilityWeight = 10, reminderBackground = "INGAME_POPUP_REMINDER_BG" }
 			end
@@ -456,6 +466,7 @@ engine.on("levelLoaded", function()
 		-- takes a click (else it would cover the Shockwave button)
 		local x1, y1, x2, y2 = _G.res.getCompoSpriteBounds("", "TELEPORT_BUTTON")
 		tb.w, tb.h = (x2 - x1) / 2, (y2 - y1) / 2
+		tb.px, tb.py = tb.w / 2, tb.h / 2   -- the composite is drawn about its centre: the click area is centred on it too
 		tb.x, tb.y = bb.x, bb.y
 		bb.x = bb.x + tb.w
 	end
@@ -508,10 +519,15 @@ local function hudPointer()
 	local hovered = nil
 	local pbar = powerupHud:getChild("powerup_button")
 	local teleportButton = teleportHud ~= nil and teleportHud:getChild("teleportButton") or nil
+	-- (in the coordinates Frame.onPointerEvent gives a child: the point less each parent's x and y)
 	for _, button in _G.ipairs(pbar and pbar.children or {}) do
-		if hovered == nil and button.handlePointerEvent then hovered = _G.select(3, button:handlePointerEvent("HOVER", cursor.x, cursor.y)) end
+		if hovered == nil and button.handlePointerEvent and button.visible == true and button.active == true then
+			hovered = _G.select(3, button:handlePointerEvent("HOVER", cursor.x - powerupHud.x - pbar.x, cursor.y - powerupHud.y - pbar.y))
+		end
 	end
-	if hovered == nil and teleportButton ~= nil and teleportButton.handlePointerEvent then hovered = _G.select(3, teleportButton:handlePointerEvent("HOVER", cursor.x, cursor.y)) end
+	if hovered == nil and teleportButton ~= nil and teleportButton.handlePointerEvent and teleportButton.visible == true then
+		hovered = _G.select(3, teleportButton:handlePointerEvent("HOVER", cursor.x - teleportHud.x, cursor.y - teleportHud.y))
+	end
 	-- 4.0.0's power-up button itself is not an ImageButton and has no hover: it is given the ImageButton's (hover_scale up or down by
 	-- 6.66 a second, drawn at tweenLinear(hover_scale, 1, 0.1, 1))
 	local pb = powerupHud:getChild("powerup_button")
@@ -519,16 +535,22 @@ local function hudPointer()
 		local r = (pb.height or 0) / 2
 		local over = (cursor.x - pb.x) ^ 2 + (cursor.y - pb.y) ^ 2 < r * r
 		pb.abHoverScale = _G.math.max(0, _G.math.min(1, (pb.abHoverScale or 0) + (over and 6.66 or -6.66) * (g_dt or 0)))
-		-- only the button's own picture grows (its scale is also the bar's: the bar's icons keep their places)
-		if pb.abDrawSelf == nil then
-			pb.abDrawSelf = pb.drawSelf
-			pb.drawSelf = function(self, ...)
-				local sx, sy = self.scaleX, self.scaleY
-				local grow = tweenLinear(self.abHoverScale or 0, 1, 0.1, 1)
-				self.scaleX, self.scaleY = (sx or 1) * grow, (sy or 1) * grow
-				local r = self.abDrawSelf(self, ...)
-				self.scaleX, self.scaleY = sx, sy
-				return r
+		-- only the button grows: its round background (the toggle button, INGAME_BUTTON_EMPTY) and its lightning bolt (the "slider",
+		-- INGAME_BUTTON_POWERUPANIM) together. The power-up button's own picture is the bar's strip, and its scale is also the bar's:
+		-- the strip and the icons keep their size and places
+		local slider = nil
+		for _, child in _G.ipairs(pb.children) do if child.name == "slider" then slider = child end end
+		for _, part in _G.ipairs({ pb.toggle_button, slider }) do
+			if part.abDrawSelf == nil and part.drawSelf ~= nil then
+				part.abDrawSelf = part.drawSelf
+				part.drawSelf = function(self, ...)
+					local sx, sy = self.scaleX, self.scaleY
+					local grow = tweenLinear(pb.abHoverScale or 0, 1, 0.1, 1)
+					self.scaleX, self.scaleY = (sx or 1) * grow, (sy or 1) * grow
+					local r = self.abDrawSelf(self, ...)
+					self.scaleX, self.scaleY = sx, sy
+					return r
+				end
 			end
 		end
 	end
@@ -551,6 +573,13 @@ engine.on("update", function(dt, time)
 	-- 4.0.0's objects carry their definition's collider (the Super Seed reads it from the bird); given once the level's objects are made
 	if not collidersGiven then
 		collidersGiven = true
+		-- slingShotBasePosition is where the first bird stands (levelStartPosition is worked out from it the same way in both games; this
+		-- game sets levelStartPosition once the level's objects are made, after levelLoaded)
+		local first = getNextBird(1)
+		local r = first ~= nil and objects.world[first] ~= nil and objects.world[first].radius or 0
+		local py = _G.select(2, _G.res.getSpritePivot("", "SLING_SHOT_01_BACK"))
+		local sh = _G.select(2, _G.res.getSpriteBounds("", "SLING_SHOT_01_BACK"))
+		slingShotBasePosition = { x = levelStartPosition.x, y = levelStartPosition.y + (sh - py) * physicsScale - r - 0.2 }
 		birdCount = birdsCounter   -- 4.0.0's initLevel counts the level's birds (objects with controllable = true) into birdCount; this game counts them into birdsCounter
 		for _, obj in _G.pairs(objects.world) do
 			local def = obj.definition and blockTable.blocks[obj.definition]
@@ -675,8 +704,9 @@ end)
 -- button's step further (the restart button's distance from the pause button), its top at the screen's top. A press calls the Eagle as
 -- 1.6.3's launchEagleBaitInGame does, with this game's launchEagleBait.
 local eagleButtonTimer = 0
+local eagleLevelCompleteWrapped = false
 local function eagleButton()
-	if settings == nil or settings.mightyEagleEnabled ~= true or inExtraWorld == true or eagleBaitLaunched == true or currentGameMode ~= updateGame
+	if settings == nil or settings.mightyEagleEnabled ~= true or inExtraWorld == true or eagleBaitLaunched == true or (currentGameMode ~= updateGame and currentGameMode ~= updateLevelComplete)
 		or _G.type(g_ingamePausePage) ~= "table" or not spriteExists("BUTTON_USE_EAGLE") then return nil end
 	local pause = getItemByName(g_ingamePausePage.items, "ingameButtonPause")
 	local restart = getItemByName(g_ingamePausePage.items, "ingameButtonRestart")
@@ -710,33 +740,91 @@ local function launchEagleBaitInGame()
 	launchEagleBait(g_dt or 0)
 	fillInNextBird = true
 end
-local eagleButtonScale, eagleGoalsLeft, eagleHover = nil, nil, 0
-engine.on("levelLoaded", function() eagleButtonTimer, eagleButtonScale, eagleGoalsLeft, eagleHover = 0, nil, nil, 0 end)
+-- 1.6.3's button state: inGameEagleButtonVisible (set when the level is loaded, cleared when the Eagle is called and when the level is
+-- complete while the Eagle can be called) and inGameEagleButtonScale (nil: drawn at its size; set to 1 when a pig dies and one is left,
+-- or when the last goal is destroyed; then, while the button is visible, cos(timer * 6) * 0.25 + 0.75, and once it is hidden it
+-- shrinks by 3 a second until it is gone)
+local eagleButtonVisible, eagleButtonScale, eagleGoalsLeft, eagleHover = false, nil, nil, 0
+local function eagleUnavailable() return _G.type(isEagleUnavailableForShot) == "function" and isEagleUnavailableForShot() == true end
+engine.on("levelLoaded", function()
+	eagleButtonTimer, eagleButtonScale, eagleGoalsLeft, eagleHover = 0, nil, nil, 0
+	eagleButtonVisible = settings ~= nil and settings.mightyEagleEnabled == true and inExtraWorld ~= true and eagleBaitLaunched ~= true
+	-- 1.6.3's initLevelComplete: the button is hidden (and shrinks away) when the Eagle could still be called
+	if _G.type(initLevelComplete) == "function" and not eagleLevelCompleteWrapped then
+		eagleLevelCompleteWrapped = true
+		local complete = initLevelComplete
+		initLevelComplete = function(...)
+			if not eagleUnavailable() then eagleButtonVisible = false end
+			return complete(...)
+		end
+	end
+end)
 engine.on("update", function(dt)
-	-- 1.6.3 starts the swelling (inGameEagleButtonScale = 1) when a pig dies and one is left, or when the last goal is destroyed; until
-	-- then the button stands still
+	if currentGameMode ~= updateGame then return end
 	local left = 0
 	for _, goal in _G.pairs(levelGoals or {}) do left = left + 1 end
-	if eagleGoalsLeft ~= nil and left < eagleGoalsLeft and left <= 1 then eagleButtonScale = 1 end
+	if eagleGoalsLeft ~= nil and left < eagleGoalsLeft then
+		if left == 1 and eagleButtonVisible and not eagleUnavailable() then eagleButtonScale = 1 end   -- one pig left
+		if left == 0 and not eagleUnavailable() then eagleButtonScale = 1 end                       -- the last goal destroyed
+	end
 	eagleGoalsLeft = left
 	if eagleButtonScale ~= nil then
 		eagleButtonTimer = eagleButtonTimer + dt * 6
-		eagleButtonScale = _G.math.cos(eagleButtonTimer) * 0.25 + 0.75
+		if eagleButtonVisible then
+			eagleButtonScale = _G.math.cos(eagleButtonTimer) * 0.25 + 0.75
+		else
+			eagleButtonScale = eagleButtonScale - dt * 3
+			if eagleButtonScale <= 0 then eagleButtonScale = nil end
+		end
 	end
 	-- it takes a press within half a button's step of its middle, as the pause and restart buttons beside it do
 	local x, y, w, h, step = eagleButton()
 	-- under the cursor it grows as this game's own buttons do (their mouseStateTargetScale 1.1, reached in mouseStateTargetTime 0.15)
-	local over = x ~= nil and cursor ~= nil and _G.math.abs(cursor.x - x) < step / 2 and _G.math.abs(cursor.y - y) < step / 2
+	local over = x ~= nil and eagleButtonVisible and cursor ~= nil and _G.math.abs(cursor.x - x) < step / 2 and _G.math.abs(cursor.y - y) < step / 2
 	eagleHover = _G.math.max(0, _G.math.min(0.15, eagleHover + (over and dt or -dt)))
 	if over and keyPressed.LBUTTON then
-		launchEagleBaitInGame()
+		if eagleUnavailable() then
+			eagleInfoTimer = 3.0   -- 1.6.3: the Eagle is sleeping
+		else
+			eagleButtonVisible = false
+			launchEagleBaitInGame()
+		end
 		skipInput = true
 	end
 end)
 engine.on("drawGame", function()
+	if not (eagleButtonVisible or eagleButtonScale ~= nil) then return end
 	local x, y, w, h = eagleButton()
 	if x == nil then return end
+	-- 1.6.3 draws BUTTON_USE_EAGLE_DISABLED while the Eagle cannot be called
+	local sprite = eagleUnavailable() and spriteExists("BUTTON_USE_EAGLE_DISABLED") and "BUTTON_USE_EAGLE_DISABLED" or "BUTTON_USE_EAGLE"
 	local s = (eagleButtonScale or 1) * (1 + 0.1 * eagleHover / 0.15)
 	setRenderState(0, 0, 1, 1, 0)
-	_G.res.drawSprite("", "BUTTON_USE_EAGLE", x - w * s / 2, y - h * s / 2, "LEFT", "TOP", w * s, h * s)
+	_G.res.drawSprite("", sprite, x - w * s / 2, y - h * s / 2, "LEFT", "TOP", w * s, h * s)
+end)
+
+-- The bar's "+" (4.0.0: OPEN_SHOP_FROM_PLUS_SIGN, which opens 4.0.0's shop): here it shows the power-up bundle (Seasons 6.6.2's
+-- POWERUP_BUNDLE) over the dimmed game until the next click. Nothing is bought.
+local bundleShown = false
+_G.shop = { openFromGame = function(itemGroup, from) bundleShown = true end }
+-- Not called by anything: what a bundle would give, the same number of every power-up (settingsWrapper:setItemAmount, as 4.0.0's shop
+-- does when a purchase arrives). A mod can call it, for instance from the bundle's click: powerupBundleAddToEach(3)
+function powerupBundleAddToEach(amount)
+	for name in _G.pairs(g_powerupDefinitions or {}) do
+		settingsWrapper:setItemAmount(name, settingsWrapper:getItemAmount(name) + amount)
+	end
+	if powerupHud ~= nil and powerupHud.updatePowerupCounters then powerupHud:updatePowerupCounters() end
+end
+engine.on("update", function(dt)
+	if bundleShown and keyPressed ~= nil and keyPressed.LBUTTON then
+		bundleShown = false
+		keyPressed.LBUTTON = nil   -- the click that closes it does nothing else
+	end
+end)
+engine.on("drawGame", function()
+	if not bundleShown or not spriteExists("POWERUP_BUNDLE") then return end
+	setRenderState(0, 0, 1, 1, 0)
+	drawRect(0, 0, 0, 0.6, 0, 0, screenWidth, screenHeight, false)
+	local w, h = _G.res.getSpriteBounds("", "POWERUP_BUNDLE")
+	_G.res.drawSprite("", "POWERUP_BUNDLE", (screenWidth - w) / 2, (screenHeight - h) / 2, "LEFT", "TOP")
 end)

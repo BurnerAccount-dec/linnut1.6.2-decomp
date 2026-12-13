@@ -46,7 +46,7 @@ drawGame = function(...)
 			-- the impulse shootSelectedBird applies, worked out as the Sling Scope power-up does it (3.3.0's getLaunchVelocity): the bird's own launch force if it has one, and the King Sling's extra power
 			local force = -((def and def.slingshotLaunchForce) or defaultForce) * physicsScale * (selectedBird and selectedBird.mass or objects.world[name].mass) * distFactor * (g_slingshot_power or 1)
 			-- the Sling Scope power-up (23_powerups.lua) is on: the dots are its red dot (PARTICLE_SLINGDOT) instead of the silhouettes
-			local scope = _G.type(powerupManager) == "table" and powerupManager:isPowerupActive("slingscope") and spriteExists("PARTICLE_SLINGDOT") or false
+			local scope = _G.type(powerupManager) == "table" and powerupManager.isPowerupInUse ~= nil and powerupManager:isPowerupInUse("slingscope") and spriteExists("PARTICLE_SLINGDOT") or false
 			if a.showing and scope ~= a.scope then a.showing = false end
 			if not a.showing then
 				a.showing, a.scope = true, scope

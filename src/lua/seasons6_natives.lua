@@ -341,7 +341,7 @@ do
     if getmetatable(n) == nil then setmetatable(n, {__index = function(t, k) local m = module({}) rawset(t, k, m) return m end}) end
 end
 -- Natives of the exe that draw or manage things this engine does not have yet answer "nothing to do" (drawing) or the offline answer.
-for _, name in ipairs({"changeObjectZLayer", "drawGameWorldSprite", "drawPigDaysVignette", "drawScreenParticlesWithId", "drawSpriteColoured", "drawSpriteCut",
+for _, name in ipairs({"changeObjectZLayer", "drawGameWorldSprite", "drawPigDaysVignette", "drawSpriteColoured", "drawSpriteCut",
         "setSpotlightDim", "setSpotlightLimits", "setSpotlightPosition", "setThemeLayerTags",
         "printAutomation", "logVerbose", "showAlert", "setLoadingScreenActive", "startLoading", "postLoadLevel",
         "printloaded", "releaseTextGroup", "handleVersionUpdate", "cancelOperations", "cancelPackOperation", "syncInstallPack", "packStep",

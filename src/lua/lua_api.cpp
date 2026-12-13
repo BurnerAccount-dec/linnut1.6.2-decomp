@@ -1508,8 +1508,31 @@ void SetStr(lua_State* L, const char* k, const std::string& v) { lua_pushlstring
 // nothing is slowed down. It sets the value in the entry (a value of nil removes the key, a key that is new is added) and, for the keys that name a property of
 // the body, changes the body: x, y, angle, xVel, yVel, density, friction, restitution, radius (circles), z_order, collisionEnabled. A value that is already
 // there is not applied again. Any other key is only a record.
+// Off by default, as in the retail exes (there these fields are only a record): a game that writes v.x / v.angle / v.xVel for its own bookkeeping
+// would otherwise move its bodies. Three switches turn it on, any one is enough:
+//   setObjectWritesMoveBodies(true)          every object (native)
+//   objectWritesMoveBodies = true            every object (a plain Lua global, read at each write)
+//   setObjectWritesMoveBody(name, true) / objects.world[name].writesMoveBody = true   one object
+static bool g_entryWritesMove = false;
+int l_setObjectWritesMoveBodies(lua_State* L) { g_entryWritesMove = lua_toboolean(L, 1) != 0; return 0; }
+bool EntryWritesMove(lua_State* L) {
+    if (g_entryWritesMove) return true;
+    lua_pushstring(L, "writesMoveBody"); lua_rawget(L, 1);
+    bool on = lua_toboolean(L, -1) != 0; lua_pop(L, 1);
+    if (on) return true;
+    PushEnv(L); lua_getfield(L, -1, "objectWritesMoveBodies");
+    on = lua_toboolean(L, -1) != 0; lua_pop(L, 2);
+    return on;
+}
+int l_setObjectWritesMoveBody(lua_State* L) {
+    if (!PushObjectsTable(L, "world")) return 0;
+    lua_getfield(L, -1, S(L, 1).c_str());
+    if (lua_istable(L, -1)) { lua_pushstring(L, "writesMoveBody"); lua_pushboolean(L, lua_toboolean(L, 2)); lua_rawset(L, -3); }
+    lua_pop(L, 2);
+    return 0;
+}
 int EntryNewIndex(lua_State* L) {            // (entry, key, value)
-    if (lua_type(L, 2) == LUA_TSTRING) {
+    if (lua_type(L, 2) == LUA_TSTRING && EntryWritesMove(L)) {
         const char* k = lua_tostring(L, 2);
         lua_pushstring(L, "name"); lua_rawget(L, 1);
         std::string name = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
@@ -4094,10 +4117,12 @@ int p_addParticlesWithProperties(lua_State* L) {       // (type, amount, x, y, w
 // (4.9) Angry Birds Seasons 6.6.2: particles.addParticlesWithId(type, amount, x, y, w, h, angle, ignoreLimits, id, ...): particles drawn only by
 // drawWorldParticlesWithId(id)
 int p_addParticlesWithId(lua_State* L) {
-    P(L)->AddParticlesWithId(S(L, 1), N(L, 2), N(L, 3), N(L, 4), N(L, 5), N(L, 6), N(L, 7), lua_toboolean(L, 8) != 0, lua_isstring(L, 9) ? lua_tostring(L, 9) : "");
+    P(L)->AddParticlesWithId(S(L, 1), N(L, 2), N(L, 3), N(L, 4), N(L, 5), N(L, 6), N(L, 7), lua_toboolean(L, 8) != 0, lua_isstring(L, 9) ? lua_tostring(L, 9) : "", lua_toboolean(L, 10) != 0);
     return 0;
 }
 int l_drawWorldParticlesWithId(lua_State* L) { if (lua_isstring(L, 1)) P(L)->DrawParticlesWithId(lua_tostring(L, 1)); return 0; }
+// (4.9) Seasons 6.6.2: drawScreenParticlesWithId(id, _, scale)
+int l_drawScreenParticlesWithId(lua_State* L) { if (lua_isstring(L, 1)) P(L)->DrawScreenParticlesWithId(lua_tostring(L, 1), (float)luaL_optnumber(L, 3, 0)); return 0; }
 // Star Wars: particles.native_addParticlesWithMode({definitionName, amount, x, y, w, h, angle, mode})
 int p_addParticlesWithMode(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -4350,8 +4375,8 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"createJoint", l_createJoint}, {"createJoints", l_createJoints}, {"setJointParameters", l_setJointParameters},
         {"checkJointLimits", l_checkJointLimits}, {"destroyJoint", l_destroyJoint},
         {"removeObject", l_removeObject}, {"savePersistentLuaFile", l_savePersistentLuaFile}, {"applyImpulse", l_applyImpulse}, {"applyForce", l_applyForce}, {"applyForceNative", l_applyForce}, {"setObjectDecoration", l_setObjectDecoration}, {"setNormalTrailSprite", l_setNormalTrailSprite}, {"setSpecialTrailSprite", l_setSpecialTrailSprite}, {"setSpriteRotation", l_setSpriteRotation}, {"setPivotOffset", l_setPivotOffset}, {"setTextureScale", l_setTextureScale}, {"setRecordVelocity", l_setRecordVelocity},
-        {"setPosition", l_setPosition}, {"setStatic", l_setStatic}, {"setRotation", l_setRotation}, {"setVelocity", l_setVelocity},
-        {"setAngularVelocity", l_setAngularVelocity}, {"setLinearDamping", l_setLinearDamping}, {"clearShapesArray", l_clearShapesArray}, {"addBoxToCompoundList", l_addBoxToCompoundList}, {"addPolygonToCompoundList", l_addPolygonToCompoundList}, {"addLineToCompoundList", l_addLineToCompoundList}, {"addCircleToCompoundList", l_addCircleToCompoundList}, {"setCompoundShapeLinearDamping", l_setCompoundShapeLinearDamping}, {"setCompoundShapeParameter", l_setCompoundShapeParameter}, {"createCompoundObject", l_createCompoundObject}, {"finalizeCompoundObject", l_finalizeCompoundObject}, {"enableAimingAid", l_enableAimingAid}, {"setAimingAidSprite", l_setAimingAidSprite}, {"clearAimingAid", l_clearAimingAid}, {"populateAimingAid", l_populateAimingAid}, {"updateBirdTrajectoryTable", l_updateBirdTrajectoryTable}, {"simulateAimingAid", l_simulateAimingAid}, {"spriteExists", l_spriteExists}, {"installSeasons6Natives", l_installSeasons6Natives}, {"drawWorldParticlesWithId", l_drawWorldParticlesWithId}, {"setSensorGravityMask", l_setSensorGravityMask}, {"setRevertGravity", l_setRevertGravity}, {"setRevertGravityWithMultiplier", l_setRevertGravityWithMultiplier}, {"setObjectGravityCategory", l_setObjectGravityCategory},
+        {"setPosition", l_setPosition}, {"setObjectWritesMoveBodies", l_setObjectWritesMoveBodies}, {"setObjectWritesMoveBody", l_setObjectWritesMoveBody}, {"setStatic", l_setStatic}, {"setRotation", l_setRotation}, {"setVelocity", l_setVelocity},
+        {"setAngularVelocity", l_setAngularVelocity}, {"setLinearDamping", l_setLinearDamping}, {"clearShapesArray", l_clearShapesArray}, {"addBoxToCompoundList", l_addBoxToCompoundList}, {"addPolygonToCompoundList", l_addPolygonToCompoundList}, {"addLineToCompoundList", l_addLineToCompoundList}, {"addCircleToCompoundList", l_addCircleToCompoundList}, {"setCompoundShapeLinearDamping", l_setCompoundShapeLinearDamping}, {"setCompoundShapeParameter", l_setCompoundShapeParameter}, {"createCompoundObject", l_createCompoundObject}, {"finalizeCompoundObject", l_finalizeCompoundObject}, {"enableAimingAid", l_enableAimingAid}, {"setAimingAidSprite", l_setAimingAidSprite}, {"clearAimingAid", l_clearAimingAid}, {"populateAimingAid", l_populateAimingAid}, {"updateBirdTrajectoryTable", l_updateBirdTrajectoryTable}, {"simulateAimingAid", l_simulateAimingAid}, {"spriteExists", l_spriteExists}, {"installSeasons6Natives", l_installSeasons6Natives}, {"drawWorldParticlesWithId", l_drawWorldParticlesWithId}, {"drawScreenParticlesWithId", l_drawScreenParticlesWithId}, {"setSensorGravityMask", l_setSensorGravityMask}, {"setRevertGravity", l_setRevertGravity}, {"setRevertGravityWithMultiplier", l_setRevertGravityWithMultiplier}, {"setObjectGravityCategory", l_setObjectGravityCategory},
         {"setSensorMinimumAndMaximumForces", l_setSensorMinimumAndMaximumForces}, {"setGravityForceMultiplier", l_setGravityForceMultiplier},
         {"getGravityForceMultiplier", l_getGravityForceMultiplier}, {"setAngularDamping", l_setAngularDamping},
         {"setFixedRotation", l_setFixedRotation}, {"setActive", l_setActive}, {"multiplyVelocity", l_multiplyVelocity}, {"setAsSensor", l_setAsSensor}, {"setSensor", l_setAsSensor}, {"setFilterMask", l_setFilterMask}, {"setFilterCategory", l_setFilterCategory},

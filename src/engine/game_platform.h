@@ -491,8 +491,9 @@ public:
     void AddLevelParticles(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits) override;
     void AddParticlesOverride(const std::string& type, float amount, float x, float y, float w, float h, float angle, const ParticleOverride& ov) override;
     void DrawParticlesOf(bool world, int second, int levelLayer = 0);
-    void AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id) override;
-    void DrawParticlesWithId(const std::string& id) override;          // second: -1 both lists, 0 the first, 1 the second
+    void AddParticlesWithId(const std::string& type, float amount, float x, float y, float w, float h, float angle, bool ignoreLimits, const std::string& id, bool screen = false) override;
+    void DrawParticlesWithId(const std::string& id) override;
+    void DrawScreenParticlesWithId(const std::string& id, float scale) override;   // (4.9) Seasons 6.6.2: menu particles with an id, at the given scale          // second: -1 both lists, 0 the first, 1 the second
 
     void SetObjectParameter(const std::string& n, int id, float v) override { Physics().SetObjectParameter(n, id, v); }
     void SetMaterial(const std::string& n, const std::string& m) override { Physics().SetMaterial(n, m); }
@@ -723,6 +724,7 @@ private:
         std::string id;                         // (4.9) Seasons addParticlesWithId: drawn only by drawWorldParticlesWithId(id)
     };
     std::string particleId_;                    // (4.9) DrawParticlesWithId: the id drawn
+    float screenParticleScale_ = 0;             // (4.9) DrawScreenParticlesWithId: the scale they are drawn at (0: setMenuParticlesScale's)
     int particleFilter_ = 0;                    // DrawParticlesFiltered: 1 background, 2 foreground, 3 notification, 0 all
     const ParticleDef* ParticleDefFor(const std::string& type);
     void UpdateParticles(float dt, bool removeBelowGround = true, int which = -1);   // which: -1 all, 0 world+level lists, 1 menu list

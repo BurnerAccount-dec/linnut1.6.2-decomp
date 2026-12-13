@@ -832,6 +832,26 @@ static int GameMain(int argc, char** argv) {
     int titleW = -1, titleH = -1;
     int frame = 0;
     Uint64 last = SDL_GetPerformanceCounter();
+    // (4.9) while Windows moves or sizes the window, the loop below waits inside SDL's event pump and draws nothing: the part of the
+    // window that was off the screen stayed black until the move ended. The exe draws its whole window whatever covers it; here the
+    // window is drawn again at once whenever it is shown again, moved or resized (SDL_WINDOWEVENT_EXPOSED / MOVED / SIZE_CHANGED, sent
+    // from inside that wait), the game not moving on (dt 0)
+    struct Redraw { SDL_Window* window; ab::GamePlatform* game; ab::GlBackend* gl; bool busy; } redraw{window, &platform, &backend, false};
+    SDL_AddEventWatch([](void* data, SDL_Event* ev) -> int {
+        Redraw* r = (Redraw*)data;
+        if (ev->type != SDL_WINDOWEVENT || r->busy) return 1;
+        if (ev->window.event != SDL_WINDOWEVENT_EXPOSED && ev->window.event != SDL_WINDOWEVENT_MOVED && ev->window.event != SDL_WINDOWEVENT_SIZE_CHANGED) return 1;
+        r->busy = true;
+        int w = 0, h = 0;
+        SDL_GL_GetDrawableSize(r->window, &w, &h);
+        r->gl->SetWindowSize(w, h);
+        r->game->BeginFrame();
+        r->game->RunFrame(0.0f);
+        r->game->EndFrame();
+        SDL_GL_SwapWindow(r->window);
+        r->busy = false;
+        return 1;
+    }, &redraw);
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {

@@ -21,6 +21,7 @@
 -- is the engine's own, with Stella's damage factors) and the lagged aiming cursor.
 stellaMod = {
 	enabled = true,
+	key = "BACKSPACE",    -- (4.9) this key turns the abilities on and off while playing (nil: no key)
 	unit = 6,
 	minSpeed = 0.5,       -- the bird must fly at least this fast to start an ability
 	birds = { RedBird = "stella", SmallBlueBird = "luca", YellowBird = "poppy", BlackBird = "willow", BasicBird2 = "dahlia" },   -- definition = ability; a definition left out (or false) keeps its own ability
@@ -63,8 +64,9 @@ stellaMod = {
 		uniformExplosionForce = true, passThroughForce = 0.01, horizontalMovement = false, kickRotationPhysicsOffset = -0.5, bgDarkeningDuration = 1, bgDarkeningAmount = 0.4,
 		explosionScale = 400, passThroughScale = 400, hopX = 0.5, hopY = -1, ghostWidth = 0.6, ghostHeight = 0.4, aimHighlightIntensity = 0.5,
 		color = { 2, 1.2, 1 }, lightness = 0, speed = 3,
-		kickReferenceMass = 1, kickMaxSpeedBoost = 1.5, kickStrength = 10,   -- (4.6) kickStrength: how hard the kick hits (times the push the kick had before; 4.8: 10, was 4)
-		   -- (4.6) the kick pushes with the same force whatever it hits: a body of kickReferenceMass (a Classic wood block) gets the speed it always had, a heavier one less (a stone block, a pig), a lighter one more but at most kickMaxSpeedBoost times that
+		kickReferenceMass = 10.66, kickStrength = 30,   -- (4.6) kickStrength: how hard the kick hits (times the push the kick had before; 4.8: 10, was 4; 4.9: 30)
+		   -- (4.9) the kick's push goes with the mass of what it hits: every block, whatever its material, and every pig gets the same speed, the speed
+		   -- a body of kickReferenceMass (Level 1-1's long wood plank, WoodBlock6) gets
 	},
 	-- Stella's damage factors (definitions/damagefactors.lua), in Classic's materials: the bird carries one of these while an ability runs
 	damageFactors = {
@@ -734,7 +736,10 @@ do
 		for n, t in pairs(objects.world) do
 			if n ~= name and t.x ~= nil and t.y ~= nil then x0, x1, y0, y1 = min(x0, t.x), max(x1, t.x), min(y0, t.y), max(y1, t.y) end
 		end
-		S.bx0, S.by0, S.bx1, S.by1 = x0, y0, x1, y1
+		-- (4.9) across, the level's own limits (levelLimitMinX / MaxX, where this game removes a bird) when the game has them: a bird launched
+		-- backwards is already left of every object, and the objects' extent pinned her ghost where she was; above, no limit
+		if _G.type(levelLimitMinX) == "number" and _G.type(levelLimitMaxX) == "number" then x0, x1 = min(levelLimitMinX, o.x), max(levelLimitMaxX, o.x) end
+		S.bx0, S.by0, S.bx1, S.by1 = x0, -_G.math.huge, x1, y1
 		setRotation(name, atan2(dy, dx))
 		setVelocity(name, 0, 0)
 		setObjectGravity(name, 0, 0)
@@ -847,7 +852,7 @@ do
 						S.kicked[t.name] = true
 						S.glows[t.name] = { time = 1, x = t.x, y = t.y }
 						local m = objects.world[t.name].mass or c.kickReferenceMass
-						local imp = k * 0.1 * (c.kickStrength or 1) * min(c.kickReferenceMass, c.kickMaxSpeedBoost * m)      -- an impulse: the speed it gives falls with the mass
+						local imp = k * 0.1 * (c.kickStrength or 1) * m / c.kickReferenceMass      -- an impulse that goes with the mass: the same speed for everything
 						applyImpulse(t.name, cos(th) * imp, sin(th) * imp, t.x, t.y)
 					end
 				end
@@ -1013,6 +1018,10 @@ do
 		-- paused (or in a pop-up): a running ability waits, with its timers, and goes on when the game does; a button let go meanwhile counts on the first frame after
 		if stellaMod.enabled and S ~= nil and currentGameMode ~= updateGame and objects.world ~= nil and objects.world[S.bird] ~= nil then return end
 		wasDown = down and true or false
+		if stellaMod.key ~= nil and keyPressed ~= nil and keyPressed[stellaMod.key] and currentGameMode == updateGame and not modalOpen then
+			stellaMod.enabled = not stellaMod.enabled
+			print("Stella's abilities " .. (stellaMod.enabled and "on" or "off"))
+		end
 		if not stellaMod.enabled then
 			if S ~= nil then stellaMod.cancel() end
 			return

@@ -1724,8 +1724,11 @@ bool ScriptHost::Update(float dt, float realDt) {
             "    env.setPhysicsEnabled(on)\n"
             "    _G.print(\"editor physics: \" .. (on and \"on\" or \"off\") .. \"\\n\")\n"
             "end\n"
+            "local gameRecords = nil   -- (4.9) a game whose update itself calls addToTrajectory (1.6.2 and the early games: their exe records nothing) gets no dots from here, even while its update\n"
+            "                          -- leaves them out (a mod's own trail in place of the game's): the engine's were a second trail beside it\n"
             "env.abRecordDots = function()\n"
-            "    if scriptDots or env.objects == nil or env.objects.world == nil then return end\n"
+            "    if gameRecords == nil and _G.type(env.updateGame) == \"function\" then local okd, d = _G.pcall(_G.string.dump, env.updateGame); gameRecords = okd and _G.string.find(d, \"addToTrajectory\", 1, true) ~= nil or false end\n"
+            "    if scriptDots or gameRecords or env.objects == nil or env.objects.world == nil then return end\n"
             "    rec(env.flyingBird, 1)\n"
             "    if env.otherBirds then for i = 1, 2 do local o = env.objects.world[env.otherBirds[i]]; if o ~= nil then rec(o, i + 1) end end end\n"
             "end\n");
