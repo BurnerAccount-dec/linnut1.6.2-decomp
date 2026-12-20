@@ -331,6 +331,7 @@ public:
     virtual void ResCreateBitmapFont(const std::string& path) { (void)path; }
     virtual void ResUseFont(const std::string& name) { (void)name; }
     virtual void ResCreateTextGroupSet(const std::string& path) { (void)path; }
+    virtual void ResAddTextGroupSet(const std::string& path) { (void)path; }   // (4.9.2) adds a text file's missing strings to its group
     virtual void ResLoadLocale(const std::string& group, const std::string& locale) { (void)group; (void)locale; }
     virtual void ResUseLocale(const std::string& locale) { (void)locale; }
     virtual bool CanvasLoadSpriteFromMemory(const std::string& name, const unsigned char* png, size_t size) { (void)name; (void)png; (void)size; return false; }   // a sprite from a picture the exe carries

@@ -82,6 +82,13 @@ bool EndsWith(const std::string& s, const char* t) {
 
 }  // namespace
 
+// (4.9.2) a file kept in a zip of its own (NAME.pvr.zip of the Android builds): the first file inside it
+bool ReadFirstZipEntry(const std::string& zipPath, std::vector<uint8_t>& out) {
+    std::vector<uint8_t> zip;
+    std::vector<Entry> entries;
+    return ReadAll(zipPath, zip) && ListZip(zip, entries) && !entries.empty() && Unpack(zip, entries[0], out);
+}
+
 bool ExtractApk(const std::string& apkPath, const std::string& outDir, std::string* error) {
     const std::string marker = outDir + "/.extracted5";   // 5: an .ipa whose data folder holds scripts_common (Friends, Seasons 4.1.0) is unpacked again (older builds took the wrong folder); 4: music kept as .mp3.zip is unpacked; 3: the .ipa data folder is chosen (data_iphone first) and config.lua rebuilt
     { std::vector<uint8_t> m; if (ReadAll(marker, m)) return true; }

@@ -1,10 +1,10 @@
-collision_damage 2 0.017419
-frame_update 2 0.0155279
-physics_world 2 0.0377556
-audio_controls 2 0.0193646
-lua_frame_host 2 0.0225799
-sprite_sheet 2 0.0161921
-level_writer 2 0.0373278
-alpha 2 0.0160072
-video 2 0.0190487
+collision_damage 3 0.0176327
+frame_update 3 0.014472
+physics_world 3 0.0231921
+audio_controls 3 0.0124454
+lua_frame_host 3 0.0243265
+sprite_sheet 3 0.0218653
+level_writer 3 0.0220333
+alpha 3 0.0154482
+video 3 0.0114597
 ---

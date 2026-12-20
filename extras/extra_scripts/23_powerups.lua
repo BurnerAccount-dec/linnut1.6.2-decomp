@@ -675,10 +675,10 @@ end)
 
 engine.on("drawGame", function()
 	if powerupManager == nil or objects.world == nil then return end
-	if currentGameMode == updateGame then extraDraws(false) end
+	if currentGameMode == updateGame or currentMenuPage == pausePage then extraDraws(false) end
 	powerupManager:draw(worldScale)
 	-- Seasons 6.6.2's drawGame: the world's animations that play are drawn, but for an idle one on its object
-	if s66g ~= nil and currentGameMode == updateGame then
+	if s66g ~= nil and (currentGameMode == updateGame or currentMenuPage == pausePage) then
 		for _, list in _G.pairs(s66g.gameWorldAnimations or {}) do
 			for i = 1, #list do
 				local a = list[i]
@@ -690,7 +690,8 @@ end)
 
 -- the HUD is drawn over the game, as 4.0.0's MenuManager draws its frames (Frame.draw at 0, 0)
 engine.on("drawGame", function()
-	if powerupHud == nil or objects.world == nil or currentGameMode ~= updateGame then return end
+	-- (4.9.2) also under the pause page, as the game's own HUD is (the pause page draws the game behind it)
+	if powerupHud == nil or objects.world == nil or (currentGameMode ~= updateGame and currentMenuPage ~= pausePage) then return end
 	for _, child in _G.ipairs(powerupHud.children) do if child.abHidden then child.visible = false end end
 	setRenderState(0, 0, 1, 1, 0)
 	ui.Frame.draw(powerupHud, 0, 0)
@@ -745,6 +746,7 @@ end
 -- or when the last goal is destroyed; then, while the button is visible, cos(timer * 6) * 0.25 + 0.75, and once it is hidden it
 -- shrinks by 3 a second until it is gone)
 local eagleButtonVisible, eagleButtonScale, eagleGoalsLeft, eagleHover = false, nil, nil, 0
+local eagleLastCompleteTimer = 0
 local function eagleUnavailable() return _G.type(isEagleUnavailableForShot) == "function" and isEagleUnavailableForShot() == true end
 engine.on("levelLoaded", function()
 	eagleButtonTimer, eagleButtonScale, eagleGoalsLeft, eagleHover = 0, nil, nil, 0
@@ -760,6 +762,9 @@ engine.on("levelLoaded", function()
 	end
 end)
 engine.on("update", function(dt)
+	-- (4.9.2) the bird camera (doItAllCamera) springs its zoom from animationWorldScale2, which the game sets only when a bird leaves the
+	-- slingshot; a bird that reaches the camera another way (a power-up's bird) before the first shot of the session found it nil
+	if animationWorldScale2 == nil and cameraTargetObject ~= nil and worldScale ~= nil then animationWorldScale, animationWorldScale2 = worldScale, worldScale end
 	if currentGameMode ~= updateGame then return end
 	local left = 0
 	for _, goal in _G.pairs(levelGoals or {}) do left = left + 1 end
@@ -768,6 +773,13 @@ engine.on("update", function(dt)
 		if left == 0 and not eagleUnavailable() then eagleButtonScale = 1 end                       -- the last goal destroyed
 	end
 	eagleGoalsLeft = left
+	-- 1.6.3's initLevelComplete (inGameEagleButtonVisible = false unless the Eagle sleeps) is, in this game, the moment updateGame starts the
+	-- level's end: levelCompleteTimer is set when checkLevelComplete() first holds (the birds left are then counted). The button shrinks away
+	if (levelCompleteTimer or 0) > 0 and (eagleLastCompleteTimer or 0) <= 0 and _G.type(checkLevelComplete) == "function" and checkLevelComplete()
+		and not eagleUnavailable() then
+		eagleButtonVisible = false
+	end
+	eagleLastCompleteTimer = levelCompleteTimer
 	if eagleButtonScale ~= nil then
 		eagleButtonTimer = eagleButtonTimer + dt * 6
 		if eagleButtonVisible then
@@ -803,28 +815,42 @@ engine.on("drawGame", function()
 	_G.res.drawSprite("", sprite, x - w * s / 2, y - h * s / 2, "LEFT", "TOP", w * s, h * s)
 end)
 
--- The bar's "+" (4.0.0: OPEN_SHOP_FROM_PLUS_SIGN, which opens 4.0.0's shop): here it shows the power-up bundle (Seasons 6.6.2's
--- POWERUP_BUNDLE) over the dimmed game until the next click. Nothing is bought.
-local bundleShown = false
-_G.shop = { openFromGame = function(itemGroup, from) bundleShown = true end }
--- Not called by anything: what a bundle would give, the same number of every power-up (settingsWrapper:setItemAmount, as 4.0.0's shop
--- does when a purchase arrives). A mod can call it, for instance from the bundle's click: powerupBundleAddToEach(3)
-function powerupBundleAddToEach(amount)
-	for name in _G.pairs(g_powerupDefinitions or {}) do
-		settingsWrapper:setItemAmount(name, settingsWrapper:getItemAmount(name) + amount)
+-- The bar's "+" (4.0.0: OPEN_SHOP_FROM_PLUS_SIGN, which opens 4.0.0's shop): here it shows what 4.0.0 shows when a bundle has been bought
+-- (iap/shop_config.lua onItemPurchaseSucceeded): its PowerupReward pop-up (menus/reward_popups.lua) with g_shop_success_popups.bundle's
+-- UI_POWERUPS_BUNDLE and TEXT_POWERUP_RECIEVED_BUNDLE, the amount of one power-up of the bundle (iap_config.lua's bundle_8x, the smallest:
+-- 2 of each), initial_shade 0.65, for 2.5 seconds. Nothing is bought: the counters do not change.
+powerupBundle = { item = { superseed = 2, kingsling = 2, slingscope = 2, birdquake = 2 } }   -- iap_config.lua bundle_8x.powerup_quantity
+local rewardLoaded = false
+_G.shop = { openFromGame = function(itemGroup, from)
+	if ab40 == nil or notificationsFrame == nil then return end
+	if not rewardLoaded then
+		rewardLoaded = true
+		ab40.loadLuaFileToObject("extra_powerups/40/scripts_common/menus/reward_popups.lua", ab40, "rewardPopups")
+		_G.res.addTextGroupSet("extra_powerups/40/localization/TEXTS_BASIC.dat")   -- 4.0.0's texts that this game's TEXTS_BASIC lacks
+	end
+	local PowerupReward = ab40.rewardPopups and ab40.rewardPopups.PowerupReward
+	if PowerupReward == nil then return end
+	local amount = 0
+	for _, n in _G.pairs(powerupBundle.item) do amount = 0 + n end   -- onItemPurchaseSucceeded: the last of the bundle's quantities
+	notificationsFrame:addTimedChild(PowerupReward:new({ image = "UI_POWERUPS_BUNDLE", message = "TEXT_POWERUP_RECIEVED_BUNDLE", amount = amount,
+		initial_shade = 0.65 }), 2.5)
+end }
+-- Not called by anything: what a bundle gives, its quantity of each power-up (settingsWrapper:setItemAmount, as 4.0.0's shop does when a
+-- purchase arrives). A mod can call it, for instance from the "+": powerupBundleAddToEach(powerupBundle.item)
+function powerupBundleAddToEach(quantities)
+	for name, n in _G.pairs(quantities) do
+		settingsWrapper:setItemAmount(name, settingsWrapper:getItemAmount(name) + n)
 	end
 	if powerupHud ~= nil and powerupHud.updatePowerupCounters then powerupHud:updatePowerupCounters() end
 end
-engine.on("update", function(dt)
-	if bundleShown and keyPressed ~= nil and keyPressed.LBUTTON then
-		bundleShown = false
-		keyPressed.LBUTTON = nil   -- the click that closes it does nothing else
+
+-- The Boom Box's crates (Seasons 6.6.2's MagicBox and MagicBoxProtected) carry floatability = 0.8 in their definition: Seasons uses it for
+-- buoyancy in water only, and they fall like any block. This game's per-step forces take floatability from an object's definition as
+-- Classic 3.x / 4.0's bubbles use it (against gravity, at all times), which made the crates fall at a fraction of the gravity. Each crate
+-- gets floatability 0 of its own, which those forces read first.
+engine.on("update", function()
+	if objects == nil or objects.world == nil then return end
+	for _, o in _G.pairs(objects.world) do
+		if (o.definition == "MagicBox" or o.definition == "MagicBoxProtected") and _G.rawget(o, "floatability") == nil then _G.rawset(o, "floatability", 0) end
 	end
-end)
-engine.on("drawGame", function()
-	if not bundleShown or not spriteExists("POWERUP_BUNDLE") then return end
-	setRenderState(0, 0, 1, 1, 0)
-	drawRect(0, 0, 0, 0.6, 0, 0, screenWidth, screenHeight, false)
-	local w, h = _G.res.getSpriteBounds("", "POWERUP_BUNDLE")
-	_G.res.drawSprite("", "POWERUP_BUNDLE", (screenWidth - w) / 2, (screenHeight - h) / 2, "LEFT", "TOP")
 end)

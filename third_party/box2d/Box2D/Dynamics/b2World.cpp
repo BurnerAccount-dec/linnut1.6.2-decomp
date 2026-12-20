@@ -738,6 +738,10 @@ void b2World::SolveTOI(const b2TimeStep& step)
 	}
 
 	// Find TOI events and solve them.
+	// (4.9.2) at most 4096 time-of-impact events in one step. A contact that, advanced to its time of impact, is still not touching is
+	// computed afresh and can be found again at the same time without end (the Telebird dropping a jointed cart into another structure did
+	// this): the step then never finished
+	int32 toiEvents = 0;
 	for (;;)
 	{
 		// Find the first TOI.
@@ -823,6 +827,11 @@ void b2World::SolveTOI(const b2TimeStep& step)
 		}
 
 		if (minContact == NULL || 1.0f - 100.0f * b2_epsilon < minTOI)
+		{
+			break;
+		}
+
+		if (++toiEvents > 4096)
 		{
 			break;
 		}

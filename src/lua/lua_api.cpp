@@ -2204,8 +2204,12 @@ static void BodyPoint(lua_State* L, int argx, float& px, float& py) {
         lua_pop(L, 2);
     }
 }
-int l_applyImpulse(lua_State* L) { float px, py; BodyPoint(L, 4, px, py); P(L)->ApplyImpulse(S(L, 1), N(L, 2), N(L, 3), px, py); return 0; }
-int l_applyForce(lua_State* L) { float px, py; BodyPoint(L, 4, px, py); P(L)->ApplyForce(S(L, 1), N(L, 2), N(L, 3), px, py); return 0; }
+// (4.9.2) a push, speed or place that is not a number (NaN, infinite) is left out: Box2D cannot undo it, and a body at NaN made every
+// later physics step search for a time of impact without end (the game froze, then Windows closed it). It came from the game's own
+// makeExplosion, which divides by the distance to each block: 0 when the Telebird drops a TNT box exactly onto another object
+static bool Finite(float a, float b, float c = 0, float d = 0) { return std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && std::isfinite(d); }
+int l_applyImpulse(lua_State* L) { float px, py; BodyPoint(L, 4, px, py); if (!Finite(N(L, 2), N(L, 3), px, py)) return 0; P(L)->ApplyImpulse(S(L, 1), N(L, 2), N(L, 3), px, py); return 0; }
+int l_applyForce(lua_State* L) { float px, py; BodyPoint(L, 4, px, py); if (!Finite(N(L, 2), N(L, 3), px, py)) return 0; P(L)->ApplyForce(S(L, 1), N(L, 2), N(L, 3), px, py); return 0; }
 // the exe also writes x / y (angle for setRotation) into objects.world[name]
 void SetWorldField(lua_State* L, const std::string& name, const char* k1, float v1, const char* k2 = nullptr, float v2 = 0) {
     if (!PushObjectsTable(L, "world")) return;
@@ -2219,6 +2223,7 @@ void SetWorldField(lua_State* L, const std::string& name, const char* k1, float 
 int l_setPosition(lua_State* L) {
     std::string n = S(L, 1);
     float x = N(L, 2), y = N(L, 3);
+    if (!Finite(x, y)) return 0;
     if (P(L)->SetPosition(n, x, y)) SetWorldField(L, n, "x", x, "y", y);
     return 0;
 }
@@ -2230,7 +2235,7 @@ int l_setRotation(lua_State* L) {
 }
 // setRecordVelocity(name, on): Space (0x47a5f0). Flags the object so the frame update keeps objects.world[name].xVel / yVel / angle current for it
 int l_setRecordVelocity(lua_State* L) { P(L)->SetRecordVelocity(S(L, 1), lua_toboolean(L, 2) != 0); return 0; }
-int l_setVelocity(lua_State* L) { P(L)->SetVelocity(S(L, 1), N(L, 2), N(L, 3)); return 0; }
+int l_setVelocity(lua_State* L) { if (!Finite(N(L, 2), N(L, 3))) return 0; P(L)->SetVelocity(S(L, 1), N(L, 2), N(L, 3)); return 0; }
 // Angry Birds Space: body properties (0x4... setLinearDamping, setAngularDamping, setFixedRotation, setActive, multiplyVelocity, getAngularVelocity, setAsSensor)
 int BodyCmd(lua_State* L, int cmd, bool boolArg = false) {
     float r = 0, a = boolArg ? (lua_toboolean(L, 2) ? 1.0f : 0.0f) : N(L, 2);
@@ -3943,6 +3948,7 @@ int r_releaseCompoSpriteSet(lua_State* L) { P(L)->ResReleaseCompoSpriteSet(S(L, 
 int r_createBitmapFont(lua_State* L) { P(L)->ResCreateBitmapFont(S(L, 1)); return 0; }
 int r_useFont(lua_State* L) { P(L)->ResUseFont(S(L, 1)); return 0; }
 int r_createTextGroupSet(lua_State* L) { P(L)->ResCreateTextGroupSet(S(L, 1)); return 0; }
+int r_addTextGroupSet(lua_State* L) { P(L)->ResAddTextGroupSet(S(L, 1)); return 0; }   // (4.9.2)
 int r_loadLocale(lua_State* L) { P(L)->ResLoadLocale(S(L, 1), S(L, 2)); return 0; }
 int r_nothing3(lua_State*) { return 0; }   // res.releaseFont(file) / res.releaseAudio(name): the PC engine keeps what it loaded
 int r_getLocale(lua_State* L) { lua_pushstring(L, P(L)->ResGetLocale().c_str()); return 1; }   // res.getLocale(): the 3.x scripts read the country from characters 4 and 5
@@ -4458,7 +4464,7 @@ void RegisterApi(lua_State* L, Platform* p) {
         {"setPath", r_setPath}, {"createSpriteSheet", r_createSpriteSheet}, {"abPeekSprite", r_abPeekSprite}, {"releaseSpriteSheet", r_releaseSpriteSheet},
         {"createCompoSpriteSet", r_createCompoSpriteSet}, {"releaseCompoSpriteSet", r_releaseCompoSpriteSet},
         {"createBitmapFont", r_createBitmapFont}, {"useFont", r_useFont},
-        {"createTextGroupSet", r_createTextGroupSet}, {"loadLocale", r_loadLocale}, {"useLocale", r_useLocale}, {"getLocales", r_getLocales}, {"getLocale", r_getLocale}, {"releaseFont", r_nothing3}, {"releaseAudio", r_nothing3},
+        {"createTextGroupSet", r_createTextGroupSet}, {"addTextGroupSet", r_addTextGroupSet}, {"loadLocale", r_loadLocale}, {"useLocale", r_useLocale}, {"getLocales", r_getLocales}, {"getLocale", r_getLocale}, {"releaseFont", r_nothing3}, {"releaseAudio", r_nothing3},
         {"getString", r_getString}, {"drawSprite", r_drawSprite}, {"drawCompoSprite", r_drawCompoSprite}, {"drawTexturedLine2D", r_drawTexturedLine2D},
         {"drawString", r_drawString}, {"setClipRect", r_setClipRect}, {"getClipRect", r_getClipRect},
         {"getSpriteBounds", r_getSpriteBounds}, {"getSpritePivot", r_getSpritePivot}, {"getCompoSpriteData", r_getCompoSpriteData}, {"getCompoSpriteEntry", r_getCompoSpriteEntry}, {"setCompoSpriteEntry", r_setCompoSpriteEntry},

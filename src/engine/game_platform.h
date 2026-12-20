@@ -129,6 +129,7 @@ public:
     }
     void ResUseFont(const std::string& name) override;
     void ResCreateTextGroupSet(const std::string& path) override;
+    void ResAddTextGroupSet(const std::string& path) override;
     void ResLoadLocale(const std::string& group, const std::string& locale) override;
     bool CanvasLoadSpriteFromMemory(const std::string& name, const unsigned char* png, size_t size) override;
     void ResUseLocale(const std::string& locale) override;

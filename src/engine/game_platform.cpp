@@ -422,6 +422,8 @@ PhysicsWorld& GamePlatform::Physics() {
     // (4.7) Seasons 6.6.2 and 8.0.3 step their world with 10 velocity and 10 position iterations (8.0.3's exe at 0x1000823ac: Step(dt, 10, 10));
     // with the scripts' smaller counts their plank towers sank slowly out of true and the pigs rolled off them
     physics_->fixedIterations = scripts_ && scripts_->IsSeasons6() ? 10 : 0;
+    // (4.9.2) the later engines (Space, Star Wars, Stella, Seasons 6.6.2, 8.0.3) keep their objects differently: their old bodies go in creation order
+    physics_->exeDestroyOrder = !(scripts_ && (scripts_->IsSpace() || scripts_->IsStarWars() || scripts_->IsStella() || scripts_->IsSeasons6() || scripts_->IsClassic8()));
     if (scripts_ && scripts_->IsSpace()) physics_->SetGravity(0, 0);   // Space: only the gravitation sensors pull (the scripts never call setWorldGravity)
     physics_->startAsleep = std::getenv("AB_ASLEEPSTART") != nullptr || (scripts_ && scripts_->IsFirstGame() && std::getenv("AB_ASLEEP10") != nullptr);   // v2.2: the exe creates every body awake (b2BodyDef.awake = 1 at 0x411590 and the other creators); AB_ASLEEPSTART=1 starts blocks asleep for testing
     if (std::getenv("AB_PHYSDBG")) std::fprintf(stderr, "PHYS Box2D %s\n", physics_->Version() == Box2DVersion::V23 ? "2.3.0" : physics_->Version() == Box2DVersion::V22 ? "2.2.0" : "2.1.1");
@@ -906,9 +908,10 @@ void GamePlatform::BeginLevelLoad() {
         physics_.reset();                         // the console asked for the other Box2D: the old level is gone anyway, make the new world
         std::printf("console: physics is now Box2D %s\n", requestedBox2D_ == 21 ? "2.1.1" : "2.2.0");
     }
-    // v2.2: every level starts in a brand new world. After a Clear the old world keeps its broadphase tree and contact order, and a restarted
-    // stack then settled differently from the first load (Ham 'em High 12-1 / 12-8 caved in on some restarts). AB_KEEPWORLD=1: the old behaviour.
-    if (physics_ && std::getenv("AB_KEEPWORLD") == nullptr) {
+    // (4.9.2) The exe keeps one world for every level (0x40d2c0 only destroys the old bodies), so a restart reuses the broadphase tree and contact order
+    // of the first load. As in the retail game, structures settle a little on the first load (the ice slab next to the helmet pig in 5-16 falls) and
+    // stand still on every restart. AB_NEWWORLD=1 makes a brand new world for each level instead (the v2.2 to 4.9.1 behaviour), for testing.
+    if (physics_ && std::getenv("AB_NEWWORLD") != nullptr) {
         float gx = 0, gy = 0;
         physics_->GetGravity(gx, gy);
         bool wasRunning = physics_->Frame().running;
@@ -2951,6 +2954,25 @@ void GamePlatform::ResCreateTextGroupSet(const std::string& path) {
     auto l = group.locales.find(language_);
     if (l != group.locales.end()) group.strings = l->second;
     textGroups_[BaseName(path)] = group;
+}
+
+// (4.9.2) res.addTextGroupSet(path): the strings of a text file that its group (the file's name) does not have yet are added to it, in every
+// language; the group's own strings stay. For a mod that shows another game's texts (the power-ups' TEXTS_BASIC of 4.0.0) in this game.
+void GamePlatform::ResAddTextGroupSet(const std::string& path) {
+    auto g = textGroups_.find(BaseName(path));
+    if (g == textGroups_.end()) { ResCreateTextGroupSet(path); return; }
+    std::string full = ResolveDataFile(path), error;
+    std::vector<uint8_t> bytes;
+    TextGroup add;
+    if (!ReadWholeFile(full, bytes)) { Print("addTextGroupSet: cannot open " + full); return; }
+    if (!ParseTextGroup(bytes, add, &error)) { Print("addTextGroupSet: " + full + ": " + error); return; }
+    for (auto& l : add.locales) {
+        auto& mine = g->second.locales[l.first];
+        for (auto& kv : l.second) mine.insert(kv);
+    }
+    // the strings in use get the file's strings in the language in use, or the file's own default ones (as createTextGroupSet takes them)
+    auto l = add.locales.find(language_);
+    for (auto& kv : (l != add.locales.end() ? l->second : add.strings)) g->second.strings.insert(kv);
 }
 
 // a language of a text file: the texts the file has for it replace the ones in use (a language the file lacks leaves them as they are)

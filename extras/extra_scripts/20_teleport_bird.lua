@@ -206,11 +206,12 @@ do
 		end
 	end
 
-	-- destroyAffectedJoint
+	-- destroyAffectedJoint (4.9.2: as Seasons has it: a joint that is not of type 5 is destroyed when either end is pulled; a type 5 joint marks
+	-- its first end dead. The two cases were the wrong way round, so a pulled block kept its weld and the block at its other end was killed)
 	local function destroyAffectedJoint(o)
 		if o == nil then return end
 		for _, j in pairs(objects.joints or {}) do
-			if j.type == 5 then
+			if j.type ~= 5 then
 				if j.end1 == o.name or j.end2 == o.name then destroyJoint(j.name) end
 			elseif j.end1 == o.name then
 				deadBlocks[o.name] = o

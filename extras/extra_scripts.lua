@@ -25,6 +25,8 @@
 --   21_bubbles_puffer.lua (4.8): the Pink Bird's bubbles and the Globe Bird's puff, from Time Travel
 --   22_tony.lua           (4.9): Tony (Big Brother Finn) of Seasons: he brakes in the air, drops and sends a shock along the ground
 --   23_powerups.lua       (4.9): the power-ups of Angry Birds 4.0.0 (PC), run from its own scripts (copy 4.0.0's data into extra_powerups/40)
+--   24_stella_scorebar.lua (4.9.2): Stella's score bar: three stars filling with the pigs and the score; a click shows the points left to each star limit (copy Stella's data into extra_stella)
+--   25_level_end_200.lua  (4.9.2): Angry Birds 2.0.0 (PC)'s level cleared, level failed and Mighty Eagle results pages, run from its own scripts (copy 2.0.0's data into extra_200)
 --   native_drawing/*.lua      (4.5) not in the list: the engine's own drawing (backgrounds, foregrounds, the bird trail, the aiming aid dots) written in Lua, for mods that
 --                             want to change it; see the top of each of those files
 -- Loading it a second time does nothing.
@@ -35,6 +37,7 @@ end
 extraScripts = true
 
 extraScriptFiles = {
+	"24_stella_scorebar.lua",   -- first: a click on the bar is taken before any other script sees it
 	"00_popups.lua",
 	"01_screen_wipe.lua",
 	"02_aiming_aid.lua",
@@ -57,6 +60,7 @@ extraScriptFiles = {
 	"21_bubbles_puffer.lua",
 	"22_tony.lua",
 	"23_powerups.lua",
+	"25_level_end_200.lua",
 }
 
 do

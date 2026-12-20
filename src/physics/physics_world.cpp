@@ -44,6 +44,7 @@ void PhysicsWorld::AddObject(PhysObject* o, bool bird) {
     o->body = o->pbody.get();
     objects_.emplace_back(o);
     byName_[o->name] = o;
+    exeNames_.Insert(o->name);
     frame_.objects.push_back(o);
     if (bird) frame_.birds.push_back(o);
     if (bird && spaceRules && o->pbody) o->pbody->SetActive(false);   // 0x4899d2: a controllable object is created inactive (b2Body::SetActive 0x496ad0); the launch script activates it
@@ -84,7 +85,12 @@ void PhysicsWorld::Clear() {
     frame_.objects.clear();
     frame_.birds.clear();
     frame_.joints.clear();
-    for (auto& o : objects_) DestroyBody(o.get());   // joints go with their bodies (SayGoodbye)
+    static const bool creationOrder = std::getenv("AB_CREATIONORDER") != nullptr;   // test: the old order (creation order)
+    if (exeDestroyOrder && !creationOrder) {     // (4.9.2) 0x40d2c0: in the order of the exe's object map, then the map is emptied (0x417a10)
+        for (const std::string& name : exeNames_.Order()) { auto it = byName_.find(name); if (it != byName_.end() && it->second->pbody) { DestroyBody(it->second); it->second->pbody.reset(); } }
+    }
+    for (auto& o : objects_) if (o->pbody) DestroyBody(o.get());   // joints go with their bodies (SayGoodbye)
+    exeNames_.Empty();
     objects_.clear();
     byName_.clear();
     idNames_.clear();
@@ -104,6 +110,7 @@ std::vector<std::string> PhysicsWorld::RemoveObject(const std::string& name) {
         for (size_t i = 0; i < sensorPairs_.size();) if (sensorPairs_[i].first == o || sensorPairs_[i].second == o) sensorPairs_.erase(sensorPairs_.begin() + i); else i++;
         DestroyBody(o);        // also destroys the joints on the body
         byName_.erase(name);
+        exeNames_.Remove(name);
         idNames_.erase(o->id);
         for (size_t i = 0; i < objects_.size(); i++)
             if (objects_[i].get() == o) { objects_.erase(objects_.begin() + i); break; }
@@ -1041,6 +1048,81 @@ std::vector<std::string> PhysicsWorld::IntersectingObjects(float x, float y, flo
         if (bx1 < x0 || bx0 > x1 || by1 < y0 || by0 > y1) continue;
         out.push_back(o->name);
     }
+    return out;
+}
+
+// ---- (4.9.2) the exe's object map (see ExeNameMap in physics_world.h)
+
+PhysicsWorld::ExeNameMap::~ExeNameMap() {
+    for (Node& s : slots) for (Node* n = s.next; n;) { Node* next = n->next; delete n; n = next; }
+}
+
+// 0x41dbe5: h = h * 31 + c over the name's (signed) characters, the sign bit cleared, modulo the capacity
+int PhysicsWorld::ExeNameMap::Index(const std::string& name, int cap) {
+    uint32_t h = 0;
+    for (char c : name) h = h * 31u + (uint32_t)(int32_t)(signed char)c;
+    return (int)((h & 0x7fffffffu) % (uint32_t)cap);
+}
+
+// 0x41db80: the entry with this name, or the last emptied entry on its chain, or a new one linked in after the first
+PhysicsWorld::ExeNameMap::Node* PhysicsWorld::ExeNameMap::Place(std::vector<Node>& in, const std::string& name) {
+    Node* head = &in[Index(name, (int)in.size())];
+    Node* empty = nullptr;
+    for (Node* n = head; n; n = n->next) {
+        if (!n->used) empty = n;
+        else if (n->name == name) return n;
+    }
+    if (!empty) { empty = new Node; empty->next = head->next; head->next = empty; }
+    empty->name = name;
+    return empty;
+}
+
+void PhysicsWorld::ExeNameMap::Insert(const std::string& name) {
+    if (used + 1 >= threshold) {     // 0x41da70: the next size, rehashed entry by entry in array order
+        static const int kPrimes[13] = {37, 67, 131, 257, 521, 1031, 2053, 4099, 8209, 16411, 32771, 65543, 129403};
+        const int cap = (int)slots.size();
+        int next = (cap + 0x1f97b) | 1;
+        for (int p : kPrimes) if (p > cap) { next = p; break; }
+        std::vector<Node> grown(next);
+        for (Node& s : slots)
+            for (Node* n = &s; n;) {
+                Node* after = n->next;
+                if (n->used) Place(grown, n->name)->used = true;
+                if (n != &s) delete n;
+                n = after;
+            }
+        slots.swap(grown);
+        threshold = (int)(0.75f * (float)next);
+    }
+    Node* n = Place(slots, name);
+    if (!n->used) { n->used = true; used++; }
+}
+
+// 0x417890: an entry in the array is only emptied, one hanging off it is unlinked and freed
+void PhysicsWorld::ExeNameMap::Remove(const std::string& name) {
+    if (slots.empty()) return;
+    Node* head = &slots[Index(name, (int)slots.size())];
+    Node* prev = nullptr;
+    for (Node* n = head; n;) {
+        Node* after = n->next;
+        if (n->used && n->name == name) {
+            n->used = false; n->name.clear(); used--;
+            if (n != head) { prev->next = after; delete n; n = prev; }
+        }
+        prev = n;
+        n = after;
+    }
+}
+
+// 0x417a10: every entry emptied; the array and the chains stay
+void PhysicsWorld::ExeNameMap::Empty() {
+    for (Node& s : slots) for (Node* n = &s; n; n = n->next) if (n->used) { n->used = false; n->name.clear(); used--; }
+}
+
+// 0x41d570: the array in order, each entry followed by its chain
+std::vector<std::string> PhysicsWorld::ExeNameMap::Order() const {
+    std::vector<std::string> out;
+    for (const Node& s : slots) for (const Node* n = &s; n; n = n->next) if (n->used) out.push_back(n->name);
     return out;
 }
 

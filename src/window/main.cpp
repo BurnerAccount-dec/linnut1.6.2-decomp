@@ -20,6 +20,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <csignal>
 #include <exception>
 #include <iostream>
 #include <cstdlib>
@@ -346,6 +347,7 @@ static int GameMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--wheel") && i + 2 < argc) { wheels.push_back({std::atoi(argv[i + 1]), std::atoi(argv[i + 2])}); i += 2; }
         else if (!std::strcmp(argv[i], "--click") && i + 3 < argc) { float x = (float)std::atof(argv[i + 2]), y = (float)std::atof(argv[i + 3]); clicks.push_back({std::atoi(argv[i + 1]), x, y, x, y, 3}); i += 3; }
         else if (!std::strcmp(argv[i], "--drag") && i + 5 < argc) { clicks.push_back({std::atoi(argv[i + 1]), (float)std::atof(argv[i + 2]), (float)std::atof(argv[i + 3]), (float)std::atof(argv[i + 4]), (float)std::atof(argv[i + 5]), 30}); i += 5; }
+        else if (!std::strcmp(argv[i], "--hold") && i + 6 < argc) { clicks.push_back({std::atoi(argv[i + 1]), (float)std::atof(argv[i + 2]), (float)std::atof(argv[i + 3]), (float)std::atof(argv[i + 4]), (float)std::atof(argv[i + 5]), std::atoi(argv[i + 6])}); i += 6; }   // (4.9.2) --hold <frame> x1 y1 x2 y2 <frames>: a press held that long (for testing)
         else if (!std::strcmp(argv[i], "--cmd") && i + 1 < argc) startupCmds.push_back(argv[++i]);
         else if (!std::strcmp(argv[i], "--cmd-at") && i + 2 < argc) { timedCmds.push_back({std::atoi(argv[i + 1]), argv[i + 2]}); i += 2; }   // v3.0: --cmd-at <frame> "<command>" (a console command at that frame, for testing)
         else if (!std::strcmp(argv[i], "--startup") && i + 1 < argc) {
@@ -1107,15 +1109,42 @@ static int OnCrtReport(int type, char* message, int* returnValue) {
 }
 static LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
     std::printf("\nThe game crashed: exception 0x%08lx at %p\n", (unsigned long)info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress);
+    if (FILE* f = std::fopen("crash.txt", "w")) {   // (4.9.2) also in a file, in case the console window goes with the game
+        std::fprintf(f, "exception 0x%08lx at %p\n", (unsigned long)info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress);
+        std::fclose(f);
+    }
     PrintStack();
     WaitForEnter();
     return EXCEPTION_EXECUTE_HANDLER;
+}
+// (4.9.2) the ends that skipped OnCrash and closed the game without a word: a stack overflow (the handler had no stack left to run on), abort(),
+// an invalid argument to the C runtime and std::terminate. A vectored handler sees a stack overflow first, on the stack kept back for it
+static LONG WINAPI OnFirstChance(EXCEPTION_POINTERS* info) {
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        std::printf("\nThe game crashed: stack overflow at %p (a function calling itself without end)\n", info->ExceptionRecord->ExceptionAddress);
+        if (FILE* f = std::fopen("crash.txt", "w")) { std::fprintf(f, "stack overflow at %p\n", info->ExceptionRecord->ExceptionAddress); std::fclose(f); }
+        PrintStack();
+        WaitForEnter();
+        ExitProcess(3);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static void OnAbort(int) { std::printf("\nThe game stopped: abort()\n"); PrintStack(); WaitForEnter(); ExitProcess(3); }
+static void OnTerminate() { std::printf("\nThe game stopped: std::terminate\n"); PrintStack(); WaitForEnter(); ExitProcess(3); }
+static void OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned, uintptr_t) {
+    std::printf("\nThe game stopped: an invalid argument to the C runtime\n"); PrintStack(); WaitForEnter(); ExitProcess(3);
 }
 #endif
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetUnhandledExceptionFilter(OnCrash);
+    { ULONG keep = 64 * 1024; SetThreadStackGuarantee(&keep); }
+    AddVectoredExceptionHandler(1, OnFirstChance);
+    std::signal(SIGABRT, OnAbort);
+    std::set_terminate(OnTerminate);
+    _set_invalid_parameter_handler(OnInvalidParameter);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #ifdef _DEBUG
     _CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, OnCrtReport);
 #endif

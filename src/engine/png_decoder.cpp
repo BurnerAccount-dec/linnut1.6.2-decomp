@@ -504,12 +504,15 @@ bool DecodeJpeg(const std::vector<uint8_t>& file, Image& out, std::string* error
 
 bool LoadPngFile(const std::string& path, Image& out, std::string* error) {
     FILE* f = fopen(path.c_str(), "rb");
-    if (!f) { if (error) *error = "cannot open " + path; return false; }
     std::vector<uint8_t> bytes;
-    uint8_t buf[65536];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) bytes.insert(bytes.end(), buf, buf + n);
-    fclose(f);
+    if (!f) {   // (4.9.2) the Android builds keep some textures zipped (NAME.pvr.zip): the file inside is read, nothing is unpacked to disk
+        if (!ReadFirstZipEntry(path + ".zip", bytes)) { if (error) *error = "cannot open " + path; return false; }
+    } else {
+        uint8_t buf[65536];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) bytes.insert(bytes.end(), buf, buf + n);
+        fclose(f);
+    }
     if (bytes.size() > 52 && std::memcmp(&bytes[44], "PVR!", 4) == 0) return DecodePvr(bytes, out, error);
     if (bytes.size() > 52 && bytes[0] == 'P' && bytes[1] == 'V' && bytes[2] == 'R' && bytes[3] == 3) return DecodePvr(bytes, out, error);      // PowerVR v3 (3.3.0 Android)
     if (bytes.size() > 12 && std::memcmp(&bytes[0], "RIFF", 4) == 0 && std::memcmp(&bytes[8], "WEBP", 4) == 0) return DecodeWebp(bytes, out, error);

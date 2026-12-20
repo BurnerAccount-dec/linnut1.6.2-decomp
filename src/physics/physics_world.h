@@ -315,6 +315,7 @@ public:
 
     // loadLevel: destroys every body and joint and forgets the objects (0x40d2c0)
     void Clear();
+    bool exeDestroyOrder = true;    // (4.9.2) a level's bodies are destroyed in the order of the exe's object map (the classic Rovio engine: Classic, Seasons, Rio)
     // The name of the i-th joint in Frame().joints (for writing x1..y2 into objects.joints[name])
     const std::string& JointName(int index) const { return joints_[index]->name; }
     // Classic 4.0 getJointList(name) (0x424830): the joints (in creation order) whose end1 or end2 is the object
@@ -398,6 +399,22 @@ protected:
     virtual void DestroyBody(PhysObject* o) = 0;                              // also destroys the joints on the body
     virtual void DestroyBox2DJoint(void* joint) = 0;
 
+    // (4.9.2) The exe keeps its objects in its own hash map of names (game +0x158: 0x41db80 inserts, 0x417890 removes, 0x417a10 empties it) and
+    // destroys the old level's bodies in that map's order (0x40d2c0). Box2D hands a destroyed body's broad-phase proxies to the next bodies made,
+    // last freed first, so that order decides the new level's proxy ids, the order contacts are made in and the order they are solved in.
+    // The map is kept here too (names only), with the exe's hash, sizes and reuse of emptied entries; it lives as long as the world.
+    struct ExeNameMap {
+        struct Node { std::string name; bool used = false; Node* next = nullptr; };
+        std::vector<Node> slots;      // the entries in the array; the ones a collision adds hang off them
+        int used = 0, threshold = 0;
+        ~ExeNameMap();
+        static int Index(const std::string& name, int cap);
+        Node* Place(std::vector<Node>& in, const std::string& name);
+        void Insert(const std::string& name);
+        void Remove(const std::string& name);
+        void Empty();
+        std::vector<std::string> Order() const;
+    } exeNames_;
     std::vector<std::unique_ptr<PhysObject>> objects_;
     std::map<std::string, PhysObject*> byName_;
     std::vector<std::unique_ptr<JointRecord>> joints_;

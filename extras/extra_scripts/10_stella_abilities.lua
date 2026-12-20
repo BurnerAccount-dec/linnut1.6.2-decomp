@@ -12,13 +12,14 @@
 --                ray crossed or stopped at is pushed. The ability stays for 1 s after the first touch.
 --   Yellow Bird (Poppy's drop): press and hold with a line straight down, let go: a pause of bulletTimeDuration, then the drill: a force down every frame, its sensor takes damage x material factor x time from what it overlaps; the first
 --                collision starts the drillDuration timer and weakens the force.
---   Black Bird (Willow's dash): a press starts the ability at once (no gravity, spinning, a damage sensor); holding for holdThresholdDuration slows the game and turns the bird, letting go boosts it; a touch starts it by itself.
+--   Black Bird (Willow's dash, WillowAbility of Stella 1.1.5): a press starts the ability (no gravity, spinning, a damage sensor); holding for holdThresholdDuration turns her at Stella's rolling speed, letting go boosts her; a hit starts it by itself.
 --   White Bird (Dahlia's teleport): press: a ghost slides along the bird's flight direction (maxDistance, it stops at the ground) in slow motion, let go or wait: the bird is gone for the dash (shorter the earlier you let go),
 --                arrives, and spins a kick that pushes what its sweep crosses, then hops on.
 -- The Big Brother Bird (RedBigBird) keeps the shape-cast laser of section 3. Every number is in the table below and can be changed from the console (lua stellaMod.stella.maxDistance = 20).
 -- Stella's world is smaller than Classic's (its birds have a radius of about 0.13, a Classic Red Bird 0.85), so every length, speed and force is multiplied by stellaMod.unit.
 -- What a Classic game cannot give: Stella's sprites, animations, sounds and particles (lines and rings are drawn instead), its camera, the physics of its objects (a kick takes strength from a block; the hit of a flying bird
 -- is the engine's own, with Stella's damage factors) and the lagged aiming cursor.
+local barClick = false
 stellaMod = {
 	enabled = true,
 	key = "BACKSPACE",    -- (4.9) this key turns the abilities on and off while playing (nil: no key)
@@ -51,14 +52,14 @@ stellaMod = {
 		aimDurationStable = 1, aimDurationSpeedUp = 4, damage = 200, forceActivationAfterCollisionWhileAimingDuration = 0.5, disableAfterCollision = 1,
 		sensorWidth = 0.4, sensorHeight = 0.2, sensorOffsetY = 0.2,
 	},
-	willow = {
+	willow = {   -- Stella 1.1.5 definitions/blocks_birds.lua, Willow's components.willow
 		duration = 4, durationAfterCollision = 4, durationAfterCollisionWhenAbilityActivated = 2, holdThresholdDuration = 0.15, damage = 200, damageFactors = "WillowAbilityDamageFactors",
-		spinSpeed = 220, minSpinSpeed = 10, delayBeforeAim = 0.1, useNewAbility = true, turnSpeed = -1.2, speedWhileTurning = 1,   -- times the speed the bird had when the ability started (Stella's own speeds are far lower than Classic's, so a fixed speed slowed the bird to a crawl)
-		 boostForce = 0.4, boostForceDuration = 2, keepSpeed = true,   -- (4.6) keepSpeed: she rolls on at the same speed after she hits something, as in Stella; false lets the physics slow her down
-		 reboundRate = 12,   -- (4.8) after a hit she turns back to the direction of her dash this fast (1 / seconds; 0 keeps the direction the hit gave her)
-		
-		aimDurationStable = 0.2, aimDurationSpeedUp = 3, aimSlowmo = 0.3, maxTurn = 360, densityWhenRolling = 1, sensorRadius = 0.35, aimLineLength = 10,
+		spinSpeed = 220, minSpinSpeed = 10, startTimerAfterCollision = true, delayBeforeAim = 0.1, useNewAbility = true, turnSpeed = -1.2, speedWhileTurning = 1.5,
+		boostForce = 0.4, boostForceDuration = 2, aimDurationStable = 0.2, aimDurationSpeedUp = 3, aimSlowmo = 0.3, maxTurn = 360, densityWhenRolling = 1,
+		aimLineLength = 1.5, aimLineLengthAbilityActivated = 5, allowAimAfterCollision = false, activationDelayAfterCollision = 1,
+		sensorRadius = 0.35,
 	},
+
 	dahlia = {
 		maxDistance = 6, delayBeforeAim = 0.01, aimDuration = 0.3, aimSlowmo = 0.125, dashDuration = 0.4, kickDuration = 0.5, kickSlowmo = 1, explosionForce = 0.5, explosionRadius = 0.5,
 		uniformExplosionForce = true, passThroughForce = 0.01, horizontalMovement = false, kickRotationPhysicsOffset = -0.5, bgDarkeningDuration = 1, bgDarkeningAmount = 0.4,
@@ -627,17 +628,19 @@ do
 		if len < 0.001 then return 1, 0 end
 		return vx / len, vy / len
 	end
+	-- (4.9.2) WillowAbility.lua of Stella 1.1.5, line for line (useNewAbility = true, allowAimAfterCollision = false): the start (L7_1), the release
+	-- (simulateWillowRelease), the stop (L8_1) and the update (L11_1). Lengths, speeds and forces are in Stella's units, times stellaMod.unit as everywhere here
 	local function willowStart(name, o, passive)
 		local c = stellaMod.willow
-		local i = infoOf(name, o)
 		local dx, dy = willowDir(name)
-		S = { kind = "willow", bird = name, phase = "active", speed0 = getVelocity(name), timer = 0, holdTimer = 0, holding = false, released = false, aimTimer = 0, dx = dx, dy = dy, turned = 0, spin = 0,
-			duration = passive and c.durationAfterCollision or c.duration, hasTapped = not passive, oldDensity = o.density }
-		setObjectGravity(name, 0, 0)
+		S = { kind = "willow", bird = name, phase = "active", timer = 0, holdTimer = 0, holding = false, released = false, aimTimer = 0, spinTimer = 0, hasHeld = false,
+			dx = dx, dy = dy, duration = c.duration, hasTapped = false, oldDensity = o.density }
+		if passive then S.duration = c.durationAfterCollision end
 		o.density = c.densityWhenRolling
 		setFactors(name, c.damageFactors)
+		setObjectGravity(name, 0, 0)        -- P_UNAFFECTED_BY_GRAVITY = 1
 	end
-	local function willowRelease()
+	local function willowRelease()          -- simulateWillowRelease
 		local c = stellaMod.willow
 		S.released, S.holding, S.boostTimer = true, false, c.boostForceDuration
 	end
@@ -659,21 +662,20 @@ do
 		local u = stellaMod.unit
 		local name = S.bird
 		local i = infos[name]
-		S.spin = S.spin + realDt
+		S.spinTimer = S.spinTimer + dt
 		S.aimTimer = S.aimTimer + realDt
 		setMult(1)
-		local aimDone = false
-		if c.useNewAbility and not i.collided and not S.released then
-			aimDone = aimProgress(S.aimTimer, c.aimSlowmo, c.aimDurationStable, c.aimDurationSpeedUp)
+		if not i.collided and not S.released then
+			aimProgress(S.aimTimer, c.aimSlowmo, c.aimDurationStable, c.aimDurationSpeedUp)
 		end
-		S.timer = S.timer + realDt
+		-- the clock runs once she has hit something or been let go (startTimerAfterCollision)
+		if i.collided or not c.startTimerAfterCollision or S.released then S.timer = S.timer + realDt end
 		if S.timer >= S.duration then willowStop() return end
-		local p = min(1, S.timer / c.duration)         -- the spin slows down over the duration
+		-- the spin (L3_1): from spinSpeed down to minSpinSpeed degrees a second over the definition's duration
+		local p = min(1, S.timer / c.duration)
 		setRotation(name, (o.angle or 0) + (c.minSpinSpeed + (1 - p) * (c.spinSpeed - c.minSpinSpeed)) * pi / 180 * realDt)
-		if released or aimDone or (i.collided and not S.hasTapped) then
-			if (released or aimDone) and not S.released then S.timer, S.duration = 0, c.boostForceDuration end    -- letting go starts the boost phase on a new timer: the hold phase's clock does not run on into it
-			if not S.released then willowRelease() end
-		end
+		if down and not S.hasTapped then S.hasTapped = true end
+		if (released or (i.collided and not S.hasTapped)) and not S.released then willowRelease() end
 		if S.boostTimer ~= nil then
 			S.boostTimer = S.boostTimer - dt
 			if S.boostTimer <= 0 then S.boostTimer = nil end
@@ -683,37 +685,15 @@ do
 		end
 		if not S.holding and not S.released and down then
 			S.holdTimer = S.holdTimer + realDt
-			if S.holdTimer >= c.holdThresholdDuration then
-				S.holding, S.holdTimer = true, 0
-			end
+			if S.holdTimer >= c.holdThresholdDuration then S.holding, S.holdTimer = true, 0 end
 		end
 		if S.holding then
 			local a = c.turnSpeed * dt
 			local ca, sa = cos(a), sin(a)
 			S.dx, S.dy = S.dx * ca - S.dy * sa, S.dx * sa + S.dy * ca
-			S.turned = S.turned + a
-			local sp = (S.speed0 or 0) * c.speedWhileTurning
-			setVelocity(name, S.dx * sp, S.dy * sp)
-			S.keep = sp
+			setVelocity(name, S.dx * c.speedWhileTurning * u, S.dy * c.speedWhileTurning * u)
 			S.holdTimer = S.holdTimer + realDt
-		end
-		if c.keepSpeed and not S.holding then       -- (4.6) a collision changes where she rolls, not how fast
-			local _, vx, vy = getVelocity(name)
-			local len = sqrt(vx * vx + vy * vy)
-			if S.boostTimer ~= nil or S.keep == nil then S.keep = max(S.keep or 0, len) end
-			if len > 0.001 and S.keep > 0 then
-				local ux, uy = vx / len, vy / len
-				local r = c.reboundRate or 0
-				if r > 0 then   -- (4.8) the dash keeps its direction: a hit knocks her aside for a moment, then she swings back onto her line
-					local w = min(1, r * dt)
-					ux, uy = ux + (S.dx - ux) * w, uy + (S.dy - uy) * w
-					local l2 = sqrt(ux * ux + uy * uy)
-					if l2 > 0.001 then ux, uy = ux / l2, uy / l2 else ux, uy = S.dx, S.dy end
-				else
-					S.dx, S.dy = ux, uy
-				end
-				setVelocity(name, ux * S.keep, uy * S.keep)
-			end
+			if S.holdTimer > 0.1 then S.hasHeld = true end
 		end
 		S.sx, S.sy = o.x, o.y
 		local cx, cy, r = o.x, o.y, c.sensorRadius * u
@@ -969,10 +949,10 @@ do
 					later(c.forceActivationAfterCollisionWhileAimingDuration, function() if S == mine and S ~= nil and S.phase == "aim" then S.release = true end end, true)
 				end
 			end
-			if kind == "willow" and first then
+			if kind == "willow" and first then        -- onCollision with the ability running: simulateWillowRelease, then the clock jumps on
 				local c = stellaMod.willow
+				willowRelease()
 				S.timer = max(S.timer, S.duration - c.durationAfterCollisionWhenAbilityActivated)
-				if not S.released then willowRelease() end
 			end
 			return
 		end
@@ -1012,7 +992,12 @@ do
 		realDt = dt            -- the frame's real time; dt becomes the physics' time (what the world moved in this frame)
 		dt = dt * getMult()
 		local touch = touchcount ~= nil and touchcount > 0
-		local down = (keyPressed ~= nil and (keyPressed["LBUTTON"] or keyPressed["SPACE"])) or (keyHold ~= nil and (keyHold["LBUTTON"] or keyHold["SPACE"])) or touch or stellaMod.forceDown == true   -- forceDown: for scripts and tests, the button counts as held
+		-- (4.9.2) a click on Stella's score bar (24_stella_scorebar.lua) is the bar's: the mouse button does not count until it is let go
+		local lb = (keyPressed ~= nil and keyPressed["LBUTTON"]) or (keyHold ~= nil and keyHold["LBUTTON"])
+		if keyPressed ~= nil and keyPressed["LBUTTON"] and cursor ~= nil and stellaScoreBar ~= nil and stellaScoreBar.over ~= nil and stellaScoreBar.over(cursor.x, cursor.y) then barClick = true end
+		if not lb then barClick = false end
+		if barClick then lb = false end
+		local down = lb or (keyPressed ~= nil and keyPressed["SPACE"]) or (keyHold ~= nil and keyHold["SPACE"]) or touch or stellaMod.forceDown == true   -- forceDown: for scripts and tests, the button counts as held
 		local pressed = down and not wasDown
 		local released = wasDown and not down
 		-- paused (or in a pop-up): a running ability waits, with its timers, and goes on when the game does; a button let go meanwhile counts on the first frame after
@@ -1264,7 +1249,7 @@ do
 			drawRectLines(x1, y1, x2, y2, 2, 255, 220, 60, 200)
 		elseif S.kind == "willow" then
 			local c = stellaMod.willow
-			local len = c.aimLineLength
+			local len = c.aimLineLengthAbilityActivated * stellaMod.unit
 			if not S.released then
 				-- WillowAbility's aim drawing (L5_1): the line is cut where a ray hits something; floor(length * 3) aiming marks along it, fading from full to 0.1;
 				-- a twirl lying on the surface at the contact, turned with its normal
